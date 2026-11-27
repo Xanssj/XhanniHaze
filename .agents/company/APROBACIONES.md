@@ -1,0 +1,50 @@
+# Solicitudes de aprobación — commits y push
+
+El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhanni Studios) antes de cada `git commit` o `git push`.
+
+## Cómo pedir aprobación
+
+1. Agrega una fila con estado `pendiente` y, debajo, un bloque de detalle con el mismo ID (`APR-001`, `APR-002`, ...).
+2. El detalle incluye:
+   - **Qué:** commit o push, la rama y el mensaje de commit propuesto.
+   - **Archivos:** la salida de `git status --short`.
+   - **Por qué:** la orden (`ORD-xxx`) o el motivo.
+   - **Verificación:** el resultado de la compuerta de calidad de [AGENTS.md](../../AGENTS.md): build (errores y advertencias), `dotnet test` (cuántas pasan o fallan) y la prueba manual.
+   - **Riesgos:** qué podría romperse para los usuarios.
+3. No hagas commit ni push hasta que Claude cambie el estado a `aprobado`. Si queda `rechazado` o `cambios`, lee la nota, corrige y abre una solicitud nueva.
+4. Avísale al dueño que hay una solicitud pendiente, para que se lo diga a Claude ("revisa aprobaciones de Haze").
+5. Solo Claude cambia el estado de una solicitud. Ningún agente escribe en nombre de Claude. Push a un remoto, tags y releases necesitan además el OK del dueño.
+
+## Solicitudes
+
+| ID | Estado | Qué | Nota de Claude |
+| :--- | :--- | :--- | :--- |
+| APR-001 | aprobado | Primer commit local en `main` (base del repo Xhanni Haze, `ORD-001`, sin remoto ni push). | Aprobado *(Claude, 2026-11-27)*. En mi corrida: build Release **0 errores y 0 advertencias**, `dotnet test` **44/44**. Revisé `Launcher` (sin `cmd /c`; `.ps1` con `ArgumentList`; el resto con ShellExecute), `ConfigService` (handle creado en el constructor), `StartupService` (limpia las entradas `CleanDesk`) y que no haya red, `runas` ni `bin/` ni `obj/` en el commit (34 archivos). Commit con el mensaje propuesto, **sin remoto y sin push**. La prueba manual en el escritorio la hace el dueño. |
+
+### APR-001 — detalle
+
+- **Qué:** `git commit` inicial en la rama local `main` (sin remoto y sin `git push`).
+  - Mensaje propuesto: `Initial commit: Xhanni Haze base, security and hot-reload fixes, GPLv3 license, and tests`
+- **Archivos (`git status --short`):**
+  ```text
+  ?? .agents/
+  ?? .gitignore
+  ?? AGENTS.md
+  ?? LICENSE
+  ?? README.md
+  ?? XhanniHaze.sln
+  ?? config.example.json
+  ?? docs/
+  ?? src/
+  ?? tests/
+  ```
+- **Por qué:** Completar el punto 7 de `ORD-001` (base del repositorio tras renombrado `CleanDesk → Xhanni Haze`, arreglo de inyección en `Launcher.cs`, arreglo de recarga en caliente en `ConfigService.cs`, caché de monitores/bordes en `MouseEdgeHook.cs`, licencia GNU GPLv3, README actualizado y suite xUnit).
+- **Verificación:**
+  - `dotnet build XhanniHaze.sln -c Release`: **0 errores, 0 advertencias**.
+  - `dotnet test XhanniHaze.sln -c Release`: **44/44 pruebas en verde** (0 fallos, 0 omitidas).
+  - Auditoría de seguridad (`qa`): 6/6 invariantes de `AGENTS.md` cumplidos.
+  - Prueba manual / smoke test: `XhanniHaze.exe` iniciado con `XHANNIHAZE_DEBUG=1` (`MouseHook.Install handle=... lastError=0`, `AppContext listo`) y cerrado limpiamente. La verificación interactiva visual completa sobre el escritorio real (panel, clic en archivo/carpeta con espacios, toggle de iconos y edición en vivo de `config.json`) queda documentada en `docs/reportes/ORD-001.md` para chequeo rápido del dueño porque `SysListView32` no estaba expuesto en la sesión del runner.
+- **Riesgos:**
+  - Bajo. No hay remoto ni push.
+  - Para usuarios previos de *CleanDesk*: la migración copia `%LOCALAPPDATA%\CleanDesk\config.json` a `%LOCALAPPDATA%\XhanniHaze\config.json` sin borrar ni mover el original, y `StartupService` limpia entradas heredadas `CleanDesk` al cambiar el modo de inicio automático para evitar arranques duplicados.
+  - Observación menor no bloqueante: si se edita `config.json` con JSON inválido en caliente, se conserva la última configuración válida y se registra `LastError`, pero el globo de aviso en bandeja no se dispara de inmediato (anotado en `docs/reportes/ORD-001.md`).

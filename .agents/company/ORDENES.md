@@ -1,0 +1,109 @@
+# Bandeja de órdenes — Coordinación general de Xhanni Studios
+
+Claude (CEO de Xhanni Studios) escribe aquí las órdenes para el equipo de Xhanni Haze.
+El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.md).
+
+## Cómo se usa
+
+1. Al empezar una sesión, el `ceo` lee esta bandeja y toma las órdenes con estado `pendiente`, en orden.
+2. Al tomar una orden, cambia su estado a `en curso`. Al terminar, la cambia a `hecha` (o `bloqueada`, con el motivo) y anota la ruta del informe.
+3. Cada orden deja su informe en `docs/reportes/<ID>.md`: qué se hizo, qué se verificó (build, `dotnet test`, prueba manual), qué queda pendiente y qué necesita una decisión del dueño.
+4. Commits y push solo con luz verde de Claude en [APROBACIONES.md](APROBACIONES.md).
+5. Solo Claude agrega órdenes nuevas. Si el equipo propone trabajo, lo anota en su informe.
+
+## Órdenes
+
+| ID | Estado | Orden | Informe |
+| :--- | :--- | :--- | :--- |
+| ORD-001 | hecha | **Base del repo: nombre, 2 bugs, licencia y pruebas.** Detalle abajo. Sin remoto ni push. | `docs/reportes/ORD-001.md` |
+| ORD-002 | pendiente | **Diseño estilo Apple, logo con búsqueda y animaciones fluidas.** Detalle abajo. Antes de empezar, haz el commit de APR-001 (ya aprobado). Sin remoto ni push. | `docs/reportes/ORD-002.md` |
+
+### ORD-001 — detalle
+
+Contexto: Claude revisó el código (nombre de trabajo *CleanDesk*). Compila sin errores con .NET 8 SDK 8.0.428, pero tiene dos bugs.
+
+1. **Renombrar CleanDesk → Xhanni Haze** (`core`):
+   - `CleanDesk.sln` → `XhanniHaze.sln`, `src/CleanDesk/` → `src/XhanniHaze/`, `CleanDesk.csproj` → `XhanniHaze.csproj`.
+   - `AssemblyName` y `RootNamespace` `XhanniHaze`, y todos los `namespace CleanDesk...`. En el csproj, `Product` "Xhanni Haze" y `Company` "Xhanni Studios".
+   - Textos que ve el usuario (bandeja, globos, ventanas): "Xhanni Haze".
+   - Carpeta de datos `%LOCALAPPDATA%\XhanniHaze\`. Si existe `%LOCALAPPDATA%\CleanDesk\config.json` y no existe el nuevo, **cópialo** (no lo borres ni lo muevas).
+   - Variable de depuración `XHANNIHAZE_DEBUG`.
+   - `StartupService`: la entrada de `HKCU\...\Run` y la tarea programada pasan a llamarse `XhanniHaze`. Al activar o desactivar el inicio, borra también las entradas viejas `CleanDesk` si existen, para que la app no arranque dos veces.
+2. **Bug de seguridad en `Launcher.cs`** (`core`): `Process.Start("cmd.exe", $"/c {path}")` no pone comillas a la ruta. Falla con espacios y un nombre de archivo armado a propósito (con `&`, por ejemplo) puede ejecutar otros comandos.
+   - `.bat` y `.cmd`: abre con `UseShellExecute = true` sobre la ruta, con `WorkingDirectory` en su carpeta.
+   - `.ps1`: `powershell.exe` con `ArgumentList` = `-NoProfile`, `-ExecutionPolicy`, `Bypass`, `-File`, `<ruta>`. Nunca un string armado.
+   - Cumple el invariante 4 de AGENTS.md.
+3. **Bug en `ConfigService.cs`** (`core`): `_invoker = new Control()` nunca crea su handle, así que `InvokeRequired` da `false` y el temporizador de WinForms arranca desde el hilo del `FileSystemWatcher`. Lo más probable es que la recarga en caliente del `config.json` nunca se dispare. Créale el handle en el constructor, en el hilo de la interfaz (`_ = _invoker.Handle;`), o usa el `SynchronizationContext` de ese hilo. Pruébalo a mano: cambia el config con la app abierta y verifica que se aplica.
+4. **Hook del mouse más liviano** (`core`): `MouseEdgeHook.OnMouse` llama a `_targets()` y a `MonitorHelper.ForPoint` en cada movimiento del mouse. Guarda los monitores y los bordes en caché, y recalcúlalos solo cuando cambian las pantallas (`SystemEvents.DisplaySettingsChanged`) o el config.
+5. **Licencia GPLv3** (`ceo`): archivo `LICENSE` con el texto completo de la GNU GPL v3, y una sección "Licencia" en el README. Actualiza el README con el nombre nuevo, la ruta de datos y la variable de depuración.
+6. **Pruebas** (`qa`): proyecto `tests/XhanniHaze.Tests` (xUnit, agregado a la solución). Como mínimo:
+   - que el config cargue los valores por defecto y no se caiga con un JSON inválido;
+   - el tipo de ítem según la extensión;
+   - el lanzador: que una ruta con espacios y `&` en el nombre se pase como una sola ruta y nunca como texto de `cmd`. Extrae a una función pura lo que arma el `ProcessStartInfo` para poder probarlo.
+7. **Git** (`ceo`): `.gitignore` para .NET (`bin/`, `obj/`, `.vs/`, `*.user`) y `git init` con rama `main`. **Sin remoto y sin push.** Cuando pase la compuerta de calidad, pide el primer commit en APROBACIONES.md (APR-001).
+
+**Fuera de alcance:** funciones nuevas, cambios de diseño, instalador, firma y publicar. Si ves algo más que arreglar, anótalo en el informe.
+
+### ORD-002 — detalle
+
+Pedido del dueño: aplicar diseño estilo Apple acorde al sistema de diseño de Xhanni Studios; en la esquina superior izquierda del panel, el logo de Xhanni Studios, que al pasar el cursor se convierte en lupa y al presionarlo sirve para buscar; efectos visuales y fluidez.
+
+Las reglas de diseño de Apple (HIG) se aplican como principios, traducidos a Windows 11: controles con el comportamiento de Windows y la identidad en color, tipografía, material y movimiento. Todo lo de abajo es una especificación: si algo no se puede hacer en WinForms con capas (`UpdateLayeredWindow`), propón la alternativa en el informe antes de cambiar de tecnología.
+
+**1. Tokens (del sistema de diseño de la web, `allmighty/Web/assets/css/ui.css`)** (`core`)
+- Sigue el modo claro u oscuro de Windows (`AppsUseLightTheme`), sin interruptor propio. Cambia en vivo si el usuario cambia el tema.
+- Oscuro: fondo `#1C1C1E` al 72 %, texto `#F5F5F7`, texto secundario `#F5F5F7` al 60 %, acento `#2997FF`, borde 1 px blanco al 10 %.
+- Claro: fondo `#F5F5F7` al 72 %, texto `#1D1D1F`, texto secundario `#1D1D1F` al 60 %, acento `#0071E3`, borde 1 px negro al 8 %.
+- Tipografía `Segoe UI Variable` (en Windows 10, `Segoe UI`): nombres de iconos 12 px, texto del buscador 13 px.
+- Radio de esquinas del panel 16 px; celdas, botones y buscador 10 px. Sombra suave debajo del panel (estilo `--shadow-float`).
+- Curva de animación `cubic-bezier(0.25, 0.1, 0.25, 1)`, la misma de la web.
+
+**2. Material** (`core`)
+- Panel y burbuja con fondo translúcido con desenfoque (acrílico) si se puede con ventanas por capas. Si no, el fondo translúcido de arriba sin desenfoque.
+- Si Windows tiene apagados los "Efectos de transparencia" o el alto contraste está activo: fondo sólido (`#1C1C1E` o `#F5F5F7`); en alto contraste, los colores del sistema.
+
+**3. Cabecera del panel** (`core`), 44 px de alto
+- **Izquierda:** el logo de Xhanni Studios a 20 px, dentro de un área de clic de 28 × 28. El logo es la X con anillo de `D:\XhanniStudios\allmighty\Marca\svg\logo-servidor.svg` (PNG en `Marca\png\logo-servidor.png`). Cópialo a `src/XhanniHaze/Assets/`, como recurso incrustado, renderizado a 1×, 1,5× y 2× para que se vea nítido con cualquier escala de pantalla.
+- **Logo → lupa:** al pasar el cursor, el logo se funde (150 ms) en una lupa (glifo `E721` de `Segoe Fluent Icons`; en Windows 10, `Segoe MDL2 Assets`), con fondo de hover redondeado y el tooltip "Buscar (Ctrl+F)". Al salir el cursor, vuelve al logo.
+- **Buscar:** al hacer clic en la lupa, con `Ctrl+F` o al empezar a escribir con el panel abierto, la lupa se expande (250 ms) en un campo de búsqueda que ocupa la cabecera, con el texto de ayuda "Buscar en el escritorio".
+  - Filtra la cuadrícula mientras se escribe, sin importar mayúsculas ni tildes.
+  - `Enter` abre el primer resultado y las flechas mueven la selección.
+  - `Esc` borra el texto; un segundo `Esc` cierra la búsqueda y vuelve el logo.
+  - Sin resultados: "Sin resultados para «texto»".
+  - La función que filtra va aparte, en una función pura con pruebas (`qa`).
+- **Derecha:** ojo (ocultar o mostrar los iconos) y cerrar, cada uno con área de 28 × 28, hover redondeado y tooltip: "Ocultar iconos del escritorio" (o "Mostrar…") y "Cerrar".
+
+**4. Cuadrícula** (`core`)
+- **Quitar la flecha de acceso directo** sobre los iconos (hoy sale en todos). Usa el icono del destino del `.lnk`, o pide el icono sin overlay.
+- Agregar el **nombre** debajo de cada icono: 1 línea, 12 px, con "…" si no cabe y el nombre completo en el tooltip. Icono de 48 px, celda de unos 84 × 88.
+- Hover: fondo redondeado (blanco al 8 % en oscuro, negro al 5 % en claro) y el icono sube a 1,04× en 120 ms. Al presionar, baja a 0,96×.
+- Foco de teclado visible: anillo de 2 px del color de acento. Navegación con flechas, `Enter` para abrir.
+
+**5. Movimiento y fluidez** (`core`)
+- **Abrir el panel:** se desvanece y crece de 0,96× a 1×, bajando 8 px, en 220 ms. Los iconos entran escalonados, 15 ms cada uno, con un máximo de 150 ms en total.
+- **Cerrar:** 160 ms, a la inversa. La burbuja usa el mismo lenguaje.
+- Las animaciones van al ritmo de la pantalla y no trabajan cuando el panel está cerrado (invariante 6: si la app está oculta, CPU en 0).
+- Si Windows tiene apagadas las animaciones (`SPI_GETCLIENTAREAANIMATION`), sin movimiento: solo aparece y desaparece.
+
+**6. Menú de la bandeja** (`core`)
+- Que siga el modo claro u oscuro.
+- Textos más claros:
+  - "Abrir panel"
+  - "Ocultar iconos del escritorio" (o "Mostrar…")
+  - "Recargar configuración"
+  - "Editar configuración"
+  - "Iniciar con Windows" ▸ "Al iniciar sesión" / "Con el Programador de tareas" / "No"
+  - "Salir de Xhanni Haze"
+- Sin jerga como "HKCU".
+
+**7. Accesibilidad** (`qa` revisa)
+- Nombres accesibles en todos los botones (logo/lupa, ojo, cerrar, buscador y cada icono).
+- Contraste del texto de al menos 4,5:1 sobre el fondo real. Anota los números en el informe.
+- Se puede usar entero con el teclado.
+
+**8. Cierre** (`ceo`)
+- Pasa la compuerta de calidad.
+- En `docs/reportes/ORD-002.md`, capturas de antes y después: panel claro, panel oscuro, hover del logo, búsqueda con resultados y búsqueda sin resultados.
+- Pide el commit en APROBACIONES.md (APR-002).
+
+**Fuera de alcance:** funciones nuevas fuera del buscador, cambiar de WinForms a otra tecnología sin preguntar, instalador y publicar.

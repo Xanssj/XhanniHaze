@@ -1,0 +1,542 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using XhanniHaze.Native;
+using Timer = System.Windows.Forms.Timer;
+
+namespace XhanniHaze.UI;
+
+/// <summary>
+/// Ventana per-pixel alpha dibujada con GDI+ y UpdateLayeredWindow.
+/// Sin controles hijos: un HWND por ventana, mínimos mensajes y RAM.
+/// La capa externa es siempre transparente: no se usa regiones duras ni máscaras GDI.
+/// </summary>
+internal abstract class LayeredForm : Form
+{
+    private const int FadeDurationMs = 192; // antes: 12 frames a ~16 ms
+    private const int BlurDivisor = 8;      // blur suave mediante downscale/upscale
+
+    private readonly Timer _animationTimer = new() { Interval = 16 };
+
+    private Bitmap? _buffer;
+    private Bitmap? _backdrop;
+    private Bitmap? _mask;
+    private Size _maskSize;
+    private float _maskRadius;
+
+    private IntPtr _sourceDc;
+    private IntPtr _sourceBitmap;
+    private IntPtr _previousBitmap;
+
+    private double _frameAlpha = 1.0;
+    private double _fadeFrom = 1.0;
+    private double _fadeTo = 1.0;
+    private long _fadeStartMs;
+    private long _lastFrameMs;
+    private bool _fading;
+    private Action? _afterFade;
+
+    protected LayeredForm()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        SetStyle(ControlStyles.Opaque, true);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer, false);
+        _animationTimer.Tick += OnAnimationTick;
+    }
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ExStyle |= Win32.WS_EX_LAYERED | Win32.WS_EX_NOACTIVATE
+                       | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_TOPMOST;
+            return cp;
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        UpdateFrameInterval();
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Win32.WM_DISPLAYCHANGE || m.Msg == Win32.WM_DPICHANGED)
+            UpdateFrameInterval();
+        base.WndProc(ref m);
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        if (!Visible)
+        {
+            StopAnimation();
+            _frameAlpha = 1.0;
+            _fading = false;
+            _afterFade = null;
+        }
+        base.OnVisibleChanged(e);
+    }
+
+    public void SetBoundsNoActivate(int x, int y, int width, int height)
+    {
+        SetBounds(x, y, width, height);
+        Win32.SetWindowPos(Handle, Win32.HWND_TOPMOST, 0, 0, 0, 0,
+            Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+    }
+
+    /// <summary>Libera bitmap, fondo, máscara y recursos GDI mientras la app está suspendida.</summary>
+    public void ReleaseBuffer() => ReleaseGdiResources();
+
+    public void Redraw()
+    {
+        RenderFrame();
+        Present();
+    }
+
+    /// <summary>Dibuja el frame sin subirlo todavía (útil antes del primer Show).</summary>
+    protected void RenderFrame()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+
+        int width = Width;
+        int height = Height;
+        if (width <= 0 || height <= 0) return;
+
+        if (_buffer == null || _buffer.Width != width || _buffer.Height != height)
+        {
+            _buffer?.Dispose();
+            _buffer = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        }
+
+        IntPtr screenDc = Win32.GetDC(IntPtr.Zero);
+        try
+        {
+            using Graphics g = Graphics.FromImage(_buffer);
+            g.Clear(Color.Transparent);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.CompositingMode = CompositingMode.SourceOver;
+            g.CompositingQuality = CompositingQuality.HighQuality;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+
+            Draw(g, new Size(width, height));
+            Premultiply(_buffer);
+            UpdateSource(screenDc);
+        }
+        finally
+        {
+            Win32.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    /// <summary>Muestra la ventana con alpha 0 y la desvanece hacia su opacidad real.</summary>
+    protected void ShowWithFade()
+    {
+        StopAnimation();
+        Show();
+        StartFade(0.0, 1.0, null);
+    }
+
+    /// <summary>Reanima un fade en curso hacia la opacidad completa sin empezar desde cero.</summary>
+    protected void FadeIn()
+    {
+        if (!Visible)
+        {
+            ShowWithFade();
+            return;
+        }
+        StartFade(_frameAlpha, 1.0, null);
+    }
+
+    /// <summary>Desvanece la ventana con el alpha actual y la oculta al terminar.</summary>
+    protected void FadeOut(Action? onHidden = null)
+    {
+        if (!Visible)
+        {
+            onHidden?.Invoke();
+            return;
+        }
+        StartFade(_frameAlpha, 0.0, onHidden);
+    }
+
+    /// <summary>Oculta sin animación: suspensión, pantalla completa o salida.</summary>
+    protected void HideNow()
+    {
+        StopAnimation();
+        _frameAlpha = 1.0;
+        _fading = false;
+        _afterFade = null;
+        Hide();
+    }
+
+    /// <summary>Pide al reloj compartido que siga dibujando animaciones derivadas.</summary>
+    protected void RequestAnimation()
+    {
+        if (!_animationTimer.Enabled) StartAnimation();
+    }
+
+    /// <summary>Devuelve true mientras la clase derivada tenga animación pendiente.</summary>
+    protected virtual bool OnAnimationFrame(double deltaMs) => false;
+
+    private void StartFade(double from, double to, Action? after)
+    {
+        StopAnimation();
+        _fadeFrom = from;
+        _fadeTo = to;
+        _fadeStartMs = Environment.TickCount64;
+        _frameAlpha = from;
+        _fading = true;
+        _afterFade = after;
+        Present();
+        StartAnimation();
+    }
+
+    private void StartAnimation()
+    {
+        _lastFrameMs = Environment.TickCount64;
+        _animationTimer.Start();
+    }
+
+    private void StopAnimation() => _animationTimer.Stop();
+
+    private void UpdateFrameInterval()
+    {
+        if (!IsHandleCreated) return;
+        int hz = MonitorHelper.RefreshHzForWindow(Handle);
+        _animationTimer.Interval = Math.Max(1, (int)Math.Round(1000.0 / hz));
+    }
+
+    /// <summary>
+    /// Captura el fondo de la ventana antes de mostrarla. Se reutiliza durante hover/scroll;
+    /// nunca se captura la propia ventana.
+    /// </summary>
+    protected void CaptureBackdrop(Rectangle bounds)
+    {
+        _backdrop?.Dispose();
+        _backdrop = null;
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+
+        try
+        {
+            Bitmap full = new(bounds.Width, bounds.Height, PixelFormat.Format32bppArgb);
+            try
+            {
+                using (Graphics g = Graphics.FromImage(full))
+                    g.CopyFromScreen(bounds.Location, Point.Empty, bounds.Size);
+
+                int smallW = Math.Max(1, bounds.Width / BlurDivisor);
+                int smallH = Math.Max(1, bounds.Height / BlurDivisor);
+                using Bitmap small = new(smallW, smallH, PixelFormat.Format32bppArgb);
+                using (Graphics sg = Graphics.FromImage(small))
+                {
+                    sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    sg.DrawImage(full, new Rectangle(0, 0, smallW, smallH));
+                }
+
+                using (Graphics fg = Graphics.FromImage(full))
+                {
+                    fg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    fg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    fg.DrawImage(small, new Rectangle(0, 0, bounds.Width, bounds.Height));
+                }
+
+                _backdrop = full;
+            }
+            catch
+            {
+                full.Dispose();
+            }
+        }
+        catch
+        {
+            // Sin fondo cristalino se mantiene el acabado oscuro normal.
+        }
+    }
+
+    /// <summary>Cristal suave recortado con la misma curva anti-aliased que la ventana.</summary>
+    protected void DrawGlass(Graphics g, Size size, float radius, Color tint,
+        int backdropAlpha, int tintAlpha)
+    {
+        if (_backdrop == null || size.Width <= 0 || size.Height <= 0) return;
+
+        EnsureMask(size, radius);
+        if (_mask == null) return;
+
+        using Bitmap glass = new(size.Width, size.Height, PixelFormat.Format32bppArgb);
+        using (Graphics gg = Graphics.FromImage(glass))
+        {
+            gg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            gg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            gg.DrawImage(_backdrop, new Rectangle(0, 0, size.Width, size.Height));
+
+            using SolidBrush tintBrush = new(Color.FromArgb(tintAlpha, tint.R, tint.G, tint.B));
+            gg.FillRectangle(tintBrush, new Rectangle(0, 0, size.Width, size.Height));
+        }
+
+        ApplyAlphaMask(glass, _mask, backdropAlpha);
+        g.DrawImage(glass, 0, 0, size.Width, size.Height);
+    }
+
+    /// <summary>Path redondeado sin picos: coordenadas float y arcos continuos.</summary>
+    protected static GraphicsPath RoundedRectangle(RectangleF r, float radius)
+    {
+        var path = new GraphicsPath();
+        float d = Math.Min(r.Width, r.Height);
+        radius = Math.Clamp(radius, 0f, d / 2f);
+        float diameter = radius * 2f;
+        path.AddArc(r.X, r.Y, diameter, diameter, 180f, 90f);
+        path.AddArc(r.Right - diameter, r.Y, diameter, diameter, 270f, 90f);
+        path.AddArc(r.Right - diameter, r.Bottom - diameter, diameter, diameter, 0f, 90f);
+        path.AddArc(r.X, r.Bottom - diameter, diameter, diameter, 90f, 90f);
+        path.CloseFigure();
+        return path;
+    }
+
+    /// <summary>Trazo redondeado hacia dentro: evita uniones en inglete con punta.</summary>
+    protected static Pen RoundedBorderPen(Color color, float width = 1f)
+        => new(color, width) { LineJoin = LineJoin.Round, Alignment = PenAlignment.Inset };
+
+    protected static int ClampAlpha(int value) => Math.Clamp(value, 0, 255);
+
+    protected abstract void Draw(Graphics g, Size size);
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        // La composición la hace UpdateLayeredWindow.
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _animationTimer.Dispose();
+            ReleaseGdiResources();
+        }
+        base.Dispose(disposing);
+    }
+
+    private void OnAnimationTick(object? sender, EventArgs e)
+    {
+        long now = Environment.TickCount64;
+        double deltaMs = Math.Clamp(now - _lastFrameMs, 0, 100);
+        _lastFrameMs = now;
+
+        bool keepAlive = false;
+        bool needsPresent = false;
+
+        if (_fading)
+        {
+            if (!Visible || _sourceBitmap == IntPtr.Zero)
+            {
+                _fading = false;
+                _afterFade = null;
+            }
+            else
+            {
+                double t = Math.Clamp((now - _fadeStartMs) / (double)FadeDurationMs, 0.0, 1.0);
+                double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+                _frameAlpha = _fadeFrom + (_fadeTo - _fadeFrom) * eased;
+                needsPresent = true;
+
+                if (t < 1.0)
+                {
+                    keepAlive = true;
+                }
+                else
+                {
+                    _fading = false;
+                    _frameAlpha = _fadeTo;
+                    Action? completed = _afterFade;
+                    _afterFade = null;
+                    if (_fadeTo <= 0.0) Hide();
+                    completed?.Invoke();
+                }
+            }
+        }
+
+        keepAlive |= OnAnimationFrame(deltaMs);
+        needsPresent |= keepAlive;
+
+        // Una sola presentación por frame, alineada con DWM mientras haya animación.
+        if (needsPresent && Visible && _sourceBitmap != IntPtr.Zero)
+            Present(synchronize: keepAlive);
+
+        if (!keepAlive) StopAnimation();
+    }
+
+    private void Present(bool synchronize = false)
+    {
+        if (IsDisposed || !IsHandleCreated || _sourceBitmap == IntPtr.Zero || _sourceDc == IntPtr.Zero)
+            return;
+
+        IntPtr screenDc = Win32.GetDC(IntPtr.Zero);
+        try
+        {
+            var destination = new POINT(Left, Top);
+            var source = new POINT(0, 0);
+            var size = new SIZE(Width, Height);
+            var blend = new BLENDFUNCTION
+            {
+                BlendOp = Win32.AC_SRC_OVER,
+                BlendFlags = 0,
+                SourceConstantAlpha = (byte)Math.Clamp(Math.Round(255 * _frameAlpha), 0, 255),
+                AlphaFormat = Win32.AC_SRC_ALPHA
+            };
+
+            bool updated = Win32.UpdateLayeredWindow(Handle, screenDc, ref destination, ref size,
+                _sourceDc, ref source, 0, ref blend, Win32.ULW_ALPHA);
+            if (!updated)
+                Services.DebugLog.Write($"UpdateLayeredWindow falló: err={Marshal.GetLastWin32Error()} hwnd={Handle} size={Width}x{Height}");
+        }
+        finally
+        {
+            Win32.ReleaseDC(IntPtr.Zero, screenDc);
+        }
+
+        if (synchronize) Win32.DwmFlush();
+    }
+
+    private void UpdateSource(IntPtr screenDc)
+    {
+        if (_sourceDc == IntPtr.Zero)
+            _sourceDc = Win32.CreateCompatibleDC(screenDc);
+        if (_sourceDc == IntPtr.Zero || _buffer == null) return;
+
+        if (_sourceBitmap != IntPtr.Zero)
+        {
+            if (_previousBitmap != IntPtr.Zero)
+                Win32.SelectObject(_sourceDc, _previousBitmap);
+            Win32.DeleteObject(_sourceBitmap);
+            _sourceBitmap = IntPtr.Zero;
+            _previousBitmap = IntPtr.Zero;
+        }
+
+        // El overload sin color mezcla transparentes con gris claro y produce halo blanco.
+        // Transparent => RGB=0 en píxeles A=0, exacto para UpdateLayeredWindow.
+        _sourceBitmap = _buffer.GetHbitmap(Color.FromArgb(0, 0, 0, 0));
+        _previousBitmap = Win32.SelectObject(_sourceDc, _sourceBitmap);
+    }
+
+    private void EnsureMask(Size size, float radius)
+    {
+        if (_mask != null && _maskSize == size && Math.Abs(_maskRadius - radius) < 0.01f)
+            return;
+
+        _mask?.Dispose();
+        _mask = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppArgb);
+        _maskSize = size;
+        _maskRadius = radius;
+
+        using Graphics mg = Graphics.FromImage(_mask);
+        mg.Clear(Color.Transparent);
+        mg.SmoothingMode = SmoothingMode.AntiAlias;
+        mg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        using GraphicsPath path = RoundedRectangle(
+            new RectangleF(0.5f, 0.5f, size.Width - 1f, size.Height - 1f), radius);
+        using SolidBrush brush = new(Color.White);
+        mg.FillPath(brush, path);
+    }
+
+    private static unsafe void ApplyAlphaMask(Bitmap bitmap, Bitmap mask, int strength)
+    {
+        Rectangle rect = new(0, 0, bitmap.Width, bitmap.Height);
+        BitmapData bd = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        BitmapData md = mask.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            byte* rowB = (byte*)bd.Scan0;
+            byte* rowM = (byte*)md.Scan0;
+            int strideB = Math.Abs(bd.Stride);
+            int strideM = Math.Abs(md.Stride);
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                byte* pb = rowB + y * strideB;
+                byte* pm = rowM + y * strideM;
+                for (int x = 0; x < bitmap.Width; x++, pb += 4, pm += 4)
+                {
+                    int a = pb[3] * pm[3] / 255;
+                    pb[3] = (byte)(a * strength / 255);
+                }
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(bd);
+            mask.UnlockBits(md);
+        }
+    }
+
+    private static unsafe void Premultiply(Bitmap bitmap)
+    {
+        Rectangle rect = new(0, 0, bitmap.Width, bitmap.Height);
+        BitmapData data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+        try
+        {
+            byte* row = (byte*)data.Scan0;
+            int stride = Math.Abs(data.Stride);
+            for (int y = 0; y < bitmap.Height; y++)
+            {
+                byte* pixel = row + (y * stride);
+                for (int x = 0; x < bitmap.Width; x++, pixel += 4)
+                {
+                    int a = pixel[3];
+                    if (a == 0)
+                    {
+                        pixel[0] = pixel[1] = pixel[2] = 0;
+                    }
+                    else if (a != 255)
+                    {
+                        pixel[0] = (byte)(pixel[0] * a / 255);
+                        pixel[1] = (byte)(pixel[1] * a / 255);
+                        pixel[2] = (byte)(pixel[2] * a / 255);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
+
+    private void ReleaseGdiResources()
+    {
+        StopAnimation();
+        _frameAlpha = 1.0;
+        _fadeFrom = 1.0;
+        _fadeTo = 1.0;
+        _fadeStartMs = 0;
+        _lastFrameMs = 0;
+        _fading = false;
+        _afterFade = null;
+        _backdrop?.Dispose();
+        _backdrop = null;
+        _mask?.Dispose();
+        _mask = null;
+        _buffer?.Dispose();
+        _buffer = null;
+
+        if (_sourceDc != IntPtr.Zero)
+        {
+            if (_previousBitmap != IntPtr.Zero)
+                Win32.SelectObject(_sourceDc, _previousBitmap);
+            if (_sourceBitmap != IntPtr.Zero)
+                Win32.DeleteObject(_sourceBitmap);
+            Win32.DeleteDC(_sourceDc);
+        }
+        _sourceDc = IntPtr.Zero;
+        _sourceBitmap = IntPtr.Zero;
+        _previousBitmap = IntPtr.Zero;
+    }
+}

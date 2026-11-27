@@ -1,0 +1,56 @@
+{
+  "settings": {
+    "edgeHeightPx": 4,
+    "edgeZoneWidthPx": 240,
+    "tabWidthPx": 160,
+    "tabHeightPx": 16,
+    "tabOpacity": 0.42,
+    "panelOpacity": 0.96,
+    "hideTabAfterMs": 2500,
+    "menuWidthPx": 520,
+    "menuMaxHeightPx": 420,
+    "desktopIconsVisible": false,
+    "hideTrayOnFullscreen": true,
+    "startup": "registry",
+    "hotkey": {
+      "modifiers": "Ctrl,Shift",
+      "key": "Space"
+    },
+    "fullscreen": {
+      "minCoverage": 0.98,
+      "tolerancePx": 2,
+      "checkMs": 750
+    }
+  },
+  "categories": [
+    {
+      "id": "utilidades",
+      "name": "Utilidades",
+      "icon": "U",
+      "color": "#4CC9F0",
+      "items": [
+        { "type": "exe", "name": "Explorador de archivos", "path": "explorer.exe", "arguments": "", "icon": "E", "expand": false },
+        { "type": "exe", "name": "Bloc de notas", "path": "notepad.exe", "arguments": "", "icon": "N", "expand": false },
+        { "type": "exe", "name": "Calculadora", "path": "calc.exe", "arguments": "", "icon": "C", "expand": false }
+      ]
+    },
+    {
+      "id": "desarrollo",
+      "name": "Desarrollo",
+      "icon": "D",
+      "color": "#7C5CFC",
+      "items": [
+        { "type": "folder", "name": "Proyectos", "path": "%USERPROFILE%\\source", "arguments": "", "icon": "P", "expand": true }
+      ]
+    },
+    {
+      "id": "juegos",
+      "name": "Juegos",
+      "icon": "J",
+      "color": "#F72585",
+      "items": [
+        { "type": "separator", "name": "---", "path": "", "arguments": "", "icon": "", "expand": false }
+      ]
+    }
+  ]
+}
