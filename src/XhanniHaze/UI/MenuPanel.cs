@@ -384,6 +384,7 @@ internal sealed class MenuPanel : LayeredForm
             _caretTimer.Dispose();
             _toolTip.Dispose();
             _icons.Dispose();
+            _chromeCache?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -1077,35 +1078,29 @@ internal sealed class MenuPanel : LayeredForm
         GraphicsState state = g.Save();
         try
         {
-            // Sombra suave debajo del panel (estilo --shadow-float)
-            if (!_theme.IsHighContrast)
+            // El fondo (sombra, cristal, relleno y borde) solo cambia con el tamaño, el tema o el
+            // fondo capturado: con el panel abierto se dibuja una vez y se reutiliza en cada frame.
+            if (progress >= 0.999 && allowBackdrop)
             {
-                Color shadow = Color.FromArgb(
-                    ClampAlpha((int)Math.Round(_theme.ShadowColor.A * progress)),
-                    _theme.ShadowColor);
-                DrawSoftShadow(g, panelRect, S(ThemePalette.PanelRadiusDip), shadow, _scale);
+                string key = $"{size.Width}x{size.Height}|{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_theme)}|{BackdropVersion}|{panelRect}";
+                if (_chromeCache == null || _chromeKey != key)
+                {
+                    _chromeCache?.Dispose();
+                    _chromeCache = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    using Graphics cg = Graphics.FromImage(_chromeCache);
+                    ConfigureGraphics(cg);
+                    DrawChrome(cg, panelRect, progress, allowBackdrop);
+                    _chromeKey = key;
+                }
+                var oldMode = g.CompositingMode;
+                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                g.DrawImageUnscaled(_chromeCache, 0, 0);
+                g.CompositingMode = oldMode;
             }
-
-            float radius = S(ThemePalette.PanelRadiusDip);
-            using GraphicsPath panelPath = RoundedRectangle(panelRect, radius);
-
-            if (_theme.UseBlur && allowBackdrop)
+            else
             {
-                int backdropAlpha = ClampAlpha((int)Math.Round(240 * progress));
-                DrawGlass(g, panelRect, radius, _theme.BackgroundOpaque, backdropAlpha, _theme.Background.A);
+                DrawChrome(g, panelRect, progress, allowBackdrop);
             }
-
-            int fillAlpha = _theme.UseBlur
-                ? ClampAlpha((int)Math.Round(_theme.Background.A * progress))
-                : ClampAlpha((int)Math.Round(255 * progress));
-            using var bgBrush = new SolidBrush(Color.FromArgb(fillAlpha, _theme.BackgroundOpaque));
-            g.FillPath(bgBrush, panelPath);
-
-            int borderAlpha = ClampAlpha((int)Math.Round(_theme.Border.A * progress));
-            using var borderPen = RoundedBorderPen(
-                Color.FromArgb(borderAlpha, _theme.Border),
-                _theme.IsHighContrast ? Math.Max(1.5f, 1.5f * _scale) : 1f);
-            g.DrawPath(borderPen, panelPath);
 
             // Transformación suave del contenido acompañando la escala/desplazamiento del panel
             if (progress < 0.999)
@@ -1126,6 +1121,42 @@ internal sealed class MenuPanel : LayeredForm
         {
             g.Restore(state);
         }
+    }
+
+    private Bitmap? _chromeCache;
+    private string? _chromeKey;
+
+    private void DrawChrome(Graphics g, RectangleF panelRect, double progress, bool allowBackdrop)
+    {
+        // Sombra suave debajo del panel (estilo --shadow-float)
+        if (!_theme.IsHighContrast)
+        {
+            Color shadow = Color.FromArgb(
+                ClampAlpha((int)Math.Round(_theme.ShadowColor.A * progress)),
+                _theme.ShadowColor);
+            DrawSoftShadow(g, panelRect, S(ThemePalette.PanelRadiusDip), shadow, _scale);
+        }
+
+        float radius = S(ThemePalette.PanelRadiusDip);
+        using GraphicsPath panelPath = RoundedRectangle(panelRect, radius);
+
+        if (_theme.UseBlur && allowBackdrop)
+        {
+            int backdropAlpha = ClampAlpha((int)Math.Round(240 * progress));
+            DrawGlass(g, panelRect, radius, _theme.BackgroundOpaque, backdropAlpha, _theme.Background.A);
+        }
+
+        int fillAlpha = _theme.UseBlur
+            ? ClampAlpha((int)Math.Round(_theme.Background.A * progress))
+            : ClampAlpha((int)Math.Round(255 * progress));
+        using var bgBrush = new SolidBrush(Color.FromArgb(fillAlpha, _theme.BackgroundOpaque));
+        g.FillPath(bgBrush, panelPath);
+
+        int borderAlpha = ClampAlpha((int)Math.Round(_theme.Border.A * progress));
+        using var borderPen = RoundedBorderPen(
+            Color.FromArgb(borderAlpha, _theme.Border),
+            _theme.IsHighContrast ? Math.Max(1.5f, 1.5f * _scale) : 1f);
+        g.DrawPath(borderPen, panelPath);
     }
 
     private void DrawHeader(Graphics g, RectangleF panelRect, double panelAlpha)
@@ -1198,24 +1229,9 @@ internal sealed class MenuPanel : LayeredForm
             g.FillPath(hoverBrush, hoverPath);
         }
 
-        // Logo de Xhanni Studios (20x20) con crossfade a lupa (150 ms)
-        double logoAlpha = (1.0 - _logoHoverProgress) * panelAlpha;
-        if (logoAlpha > 0.01)
-        {
-            int logoPx = S(20);
-            RectangleF dst = new(
-                bounds.X + (bounds.Width - logoPx) / 2f,
-                bounds.Y + (bounds.Height - logoPx) / 2f,
-                logoPx,
-                logoPx);
-            DrawBrandLogo(g, dst, (float)logoAlpha);
-        }
-
-        double magnifierAlpha = _logoHoverProgress * panelAlpha;
-        if (magnifierAlpha > 0.01)
-        {
-            DrawSearchGlyph(g, bounds, ApplyAlpha(_theme.TextPrimary, magnifierAlpha));
-        }
+        // Solo la lupa (pedido del dueño): secundaria en reposo, primaria al pasar el cursor.
+        Color glyph = _logoHoverProgress > 0.5 ? _theme.TextPrimary : _theme.TextSecondary;
+        DrawSearchGlyph(g, bounds, ApplyAlpha(glyph, panelAlpha));
     }
 
     private void DrawSearchBox(Graphics g, Rectangle bounds, double panelAlpha)
@@ -1473,36 +1489,6 @@ internal sealed class MenuPanel : LayeredForm
         }
     }
 
-    private void DrawBrandLogo(Graphics g, RectangleF dst, float alpha)
-    {
-        // Marca de Xhanni Studios (Marca/svg/logo-servidor.svg) dibujada en vector y sin el fondo
-        // cuadrado, para que sea nítida con cualquier escala y siga el modo claro u oscuro.
-        // Coordenadas del SVG recortadas a la caja 80..432 (352 unidades).
-        float k = dst.Width / 352f;
-        PointF P(float x, float y) => new(dst.X + (x - 80f) * k, dst.Y + (y - 80f) * k);
-        var oldSmoothing = g.SmoothingMode;
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-
-        float r = 165f * k;
-        PointF c = P(256f, 256f);
-        using (var ring = new Pen(ApplyAlpha(Color.FromArgb(110, _theme.TextPrimary), alpha), Math.Max(1f, 5.61f * k)))
-            g.DrawEllipse(ring, c.X - r, c.Y - r, r * 2, r * 2);
-
-        using (var x = new Pen(ApplyAlpha(_theme.TextPrimary, alpha), 46.2f * k)
-               { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
-        {
-            g.DrawLine(x, P(183.4f, 183.4f), P(328.6f, 328.6f));
-            g.DrawLine(x, P(328.6f, 183.4f), P(183.4f, 328.6f));
-        }
-
-        float dr = 24.75f * k;
-        PointF d = P(372.67f, 139.33f);
-        Color mint = _theme.IsLight ? Color.FromArgb(0x1F, 0x9D, 0x74) : Color.FromArgb(0x8F, 0xE3, 0xC3);
-        using (var dot = new SolidBrush(ApplyAlpha(mint, alpha)))
-            g.FillEllipse(dot, d.X - dr, d.Y - dr, dr * 2, dr * 2);
-
-        g.SmoothingMode = oldSmoothing;
-    }
 
     private void DrawSearchGlyph(Graphics g, Rectangle bounds, Color color)
     {

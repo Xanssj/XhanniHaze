@@ -149,7 +149,7 @@ internal abstract class LayeredForm : Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         g.CompositingMode = CompositingMode.SourceOver;
-        g.CompositingQuality = CompositingQuality.HighQuality;
+        g.CompositingQuality = CompositingQuality.AssumeLinear; // HighQuality (gamma) cuesta mucho por frame
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
     }
@@ -263,8 +263,12 @@ internal abstract class LayeredForm : Form
     /// Captura el fondo de la ventana antes de mostrarla. Se reutiliza durante hover/scroll;
     /// nunca se captura la propia ventana.
     /// </summary>
+    /// <summary>Cambia cada vez que se recaptura el fondo (para invalidar cachés derivadas).</summary>
+    protected int BackdropVersion { get; private set; }
+
     protected void CaptureBackdrop(Rectangle bounds)
     {
+        BackdropVersion++;
         _backdrop?.Dispose();
         _backdrop = null;
         if (bounds.Width <= 0 || bounds.Height <= 0) return;
