@@ -30,6 +30,7 @@ internal sealed class AppContext : ApplicationContext
     private bool _locked;
     private bool _powerOff;
     private bool _suspended;
+    private bool _panelDragging;
     private bool _disposed;
     private float _scale = 1f;
     private string _hotkeySignature = string.Empty;
@@ -55,6 +56,9 @@ internal sealed class AppContext : ApplicationContext
         _menu.ItemActivated += OnItemActivated;
         _menu.CommandRequested += OnMenuCommand;
         _menu.Dismissed += CloseMenu;
+        _menu.DragStarted += OnMenuDragStarted;
+        _menu.DragMoved += OnMenuDragMoved;
+        _menu.DragEnded += OnMenuDragEnded;
         _menu.VisibleChanged += OnWindowGeometryChanged;
         _menu.LocationChanged += OnWindowGeometryChanged;
         _menu.SizeChanged += OnWindowGeometryChanged;
@@ -250,8 +254,76 @@ internal sealed class AppContext : ApplicationContext
 
     private void CloseMenu(bool immediate)
     {
+        if (_panelDragging)
+        {
+            _panelDragging = false;
+            _tab.EndDragTarget(absorbed: false);
+        }
         if (!_menu.Visible) return;
         _menu.HideMenu(immediate);
+    }
+
+    private void OnMenuDragStarted(Point cursor)
+    {
+        if (_disposed || _suspended || !_menu.Visible) return;
+        _panelDragging = true;
+        Point panelCenter = new(_menu.Left + _menu.Width / 2, _menu.Top + _menu.Height / 2);
+        RECT monitor = MonitorHelper.ForPoint(panelCenter);
+        _tab.BeginDragTarget(monitor, _scale);
+        UpdateMenuDragAbsorption(cursor);
+    }
+
+    private void OnMenuDragMoved(Point cursor)
+    {
+        if (_disposed || _suspended || !_panelDragging) return;
+        UpdateMenuDragAbsorption(cursor);
+    }
+
+    private void OnMenuDragEnded(Point cursor)
+    {
+        if (!_panelDragging) return;
+        _panelDragging = false;
+
+        if (_disposed || _suspended)
+        {
+            _tab.EndDragTarget(absorbed: false);
+            return;
+        }
+
+        ThemePalette theme = _theme.Current;
+        DragAbsorptionState state = DragAbsorption.Evaluate(
+            cursor,
+            _tab.TargetCenterScreen,
+            _tab.TargetDropBounds,
+            _scale,
+            theme.AnimationsEnabled,
+            theme.IsHighContrast);
+
+        if (state.InDropZone)
+        {
+            CloseMenu(immediate: true);
+            _tab.EndDragTarget(absorbed: true);
+        }
+        else
+        {
+            _menu.SetDragAbsorption(1.0, 1.0);
+            _tab.EndDragTarget(absorbed: false);
+        }
+    }
+
+    private DragAbsorptionState UpdateMenuDragAbsorption(Point cursor)
+    {
+        ThemePalette theme = _theme.Current;
+        DragAbsorptionState state = DragAbsorption.Evaluate(
+            cursor,
+            _tab.TargetCenterScreen,
+            _tab.TargetDropBounds,
+            _scale,
+            theme.AnimationsEnabled,
+            theme.IsHighContrast);
+        _menu.SetDragAbsorption(state.PanelScale, state.PanelOpacity);
+        _tab.UpdateDragProximity(state.Proximity, state.InDropZone);
+        return state;
     }
 
     private void OnItemActivated(MenuItemModel item)
@@ -355,6 +427,9 @@ internal sealed class AppContext : ApplicationContext
         _tab.VisibleChanged -= OnWindowGeometryChanged;
         _tab.LocationChanged -= OnWindowGeometryChanged;
         _tab.SizeChanged -= OnWindowGeometryChanged;
+        _menu.DragStarted -= OnMenuDragStarted;
+        _menu.DragMoved -= OnMenuDragMoved;
+        _menu.DragEnded -= OnMenuDragEnded;
         _menu.VisibleChanged -= OnWindowGeometryChanged;
         _menu.LocationChanged -= OnWindowGeometryChanged;
         _menu.SizeChanged -= OnWindowGeometryChanged;

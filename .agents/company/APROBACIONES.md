@@ -24,6 +24,7 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
 | APR-006 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-006` (Logo vectorial Xhanni Studios → lupa en panel + burbuja superior Liquid Glass con pulso Siri). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-006 (sin push) y cierra ORD-006 como hecha."* |
 | APR-007 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-007` (Mascota / agente vectorial de Xhanni Studios en el borde superior con seguimiento ocular y pulso Siri). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-007 (sin push) y cierra ORD-007 como hecha."* |
 | APR-009 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-009` (Revertir mascota en `EdgeTab` y volver a la barra Liquid Glass + pulso Siri de `62b7682`). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-009 (sin push) y cierra ORD-009 como hecha."* |
+| APR-010 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-010` (Arrastrar el panel hacia la barra Liquid Glass superior para achicarlo y cerrarlo al soltarlo, sin mascota). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-010 (sin push) y cierra ORD-010 como hecha."* |
 
 ### APR-001 — detalle
 
@@ -132,3 +133,24 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
   - `dotnet build XhanniHaze.sln -c Release -warnaserror`: **0 errores, 0 advertencias**.
   - `dotnet test XhanniHaze.sln -c Release --no-build`: **109/109 PASS** (`0` fallos).
 - **Riesgos:** Mínimo. Vuelve exactamente al código ya probado y aprobado de `62b7682`.
+
+### APR-010 — detalle
+
+- **Qué:** `git commit` local en `main` (sin push).
+  - Mensaje propuesto: `feat(ui): shrink and absorb panel into Liquid Glass bar on drag-to-close (ORD-010)`
+- **Archivos (`git status --short`):**
+  - `M .agents/company/APROBACIONES.md`
+  - `M .agents/company/ORDENES.md`
+  - `M src/XhanniHaze/AppContext.cs`
+  - `M src/XhanniHaze/Input/MouseEdgeHook.cs`
+  - `M src/XhanniHaze/UI/EdgeTab.cs`
+  - `M src/XhanniHaze/UI/MenuPanel.cs`
+  - `A src/XhanniHaze/UI/DragAbsorption.cs`
+  - `A docs/reportes/ORD-010.md`
+  - `A tests/XhanniHaze.Tests/DragAbsorptionTests.cs`
+- **Por qué:** `ORD-010` — Conservar el gesto de arrastrar el panel hacia la barra Liquid Glass superior (`EdgeTab`, sin mascota) para achicarlo progresivamente (`1.0 → 0.55`) reutilizando `_chromeCache` y cerrarlo al soltarlo sobre la barra con pulso Siri.
+- **Verificación:**
+  - `dotnet build XhanniHaze.sln -c Release -warnaserror`: **0 errores, 0 advertencias**.
+  - `dotnet test XhanniHaze.sln -c Release --no-build`: **142/142 PASS** (`0` fallos, +33 pruebas nuevas en `DragAbsorptionTests.cs`).
+  - Auditoría de seguridad y rendimiento (`qa`): 6/6 invariantes de `AGENTS.md` cumplidos (`MouseEdgeHook` O(1), `0` timers y `0 %` CPU al ocultar/suspender, cierre funcional preservado sin animaciones o en Alto Contraste).
+- **Riesgos:** Bajo. No agrega timers extra ni modifica archivos del usuario; al soltar fuera de la zona de cierre el panel recupera escala `1.0` y opacidad normal en su nueva posición.

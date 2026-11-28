@@ -36,6 +36,10 @@ internal sealed class EdgeTab : LayeredForm
     private long _siriPulseStartMs;
     private double _siriPulseProgress;
 
+    private bool _dragTargetActive;
+    private double _dragProximity;
+    private bool _dragInDropZone;
+
     public event Action? Clicked;
 
     /// <summary>False mientras la aplicación está suspendida.</summary>
@@ -60,6 +64,31 @@ internal sealed class EdgeTab : LayeredForm
                 Top,
                 _capsuleWidth + extra * 2,
                 padTop + _capsuleHeight + extra);
+        }
+    }
+
+    /// <summary>Rectángulo de absorción de la cápsula Liquid Glass en coordenadas de pantalla.</summary>
+    public Rectangle TargetDropBounds
+    {
+        get
+        {
+            int padX = S(PadXDip);
+            int padTop = S(PadTopDip);
+            return new Rectangle(
+                Left + padX,
+                Top + padTop,
+                _capsuleWidth,
+                _capsuleHeight);
+        }
+    }
+
+    /// <summary>Centro de la cápsula Liquid Glass en coordenadas de pantalla.</summary>
+    public Point TargetCenterScreen
+    {
+        get
+        {
+            Rectangle bounds = TargetDropBounds;
+            return new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
         }
     }
 
@@ -128,6 +157,89 @@ internal sealed class EdgeTab : LayeredForm
     }
 
     /// <summary>
+    /// Asoma la barra Liquid Glass en el borde superior del monitor del panel como objetivo de absorción
+    /// durante el arrastre, desactivando los temporizadores de ocultación e interferencias del borde.
+    /// </summary>
+    public void BeginDragTarget(RECT monitor, float scale)
+    {
+        float clampedScale = float.IsFinite(scale) ? Math.Clamp(scale, 0.75f, 3f) : 1f;
+        if (Math.Abs(clampedScale - _scale) > 0.001f)
+        {
+            _scale = clampedScale;
+            UpdateWindowSize();
+        }
+
+        _hideTimer.Stop();
+        _leaveTimer.Stop();
+        _siriPulsing = false;
+        _siriPulseProgress = 0.0;
+        _dragTargetActive = true;
+        _dragProximity = 0.0;
+        _dragInDropZone = false;
+
+        int left = monitor.Left + (monitor.Right - monitor.Left - Width) / 2;
+        Rectangle target = new(left, monitor.Top, Width, Height);
+        bool reposition = Bounds != target;
+        if (reposition) SetBoundsNoActivate(target.X, target.Y, target.Width, target.Height);
+
+        if (!Visible)
+        {
+            if (_theme.UseBlur) CaptureBackdrop(Bounds);
+            RenderFrame();
+            ShowWithFade(Motion.PanelOpenMs);
+        }
+        else if (reposition)
+        {
+            HideNow();
+            if (_theme.UseBlur) CaptureBackdrop(Bounds);
+            RenderFrame();
+            ShowWithFade(Motion.PanelOpenMs);
+        }
+        else
+        {
+            FadeIn(Motion.PanelOpenMs);
+        }
+    }
+
+    /// <summary>
+    /// Actualiza la proximidad visual de arrastre: intensifica el reflejo Liquid Glass y
+    /// enciende el halo iridiscente estilo Siri al entrar en la zona de absorción.
+    /// </summary>
+    public void UpdateDragProximity(double proximity, bool inDropZone)
+    {
+        if (!_dragTargetActive) return;
+
+        double clamped = double.IsFinite(proximity) ? Math.Clamp(proximity, 0.0, 1.0) : 0.0;
+        if (Math.Abs(clamped - _dragProximity) < 0.005 && inDropZone == _dragInDropZone) return;
+
+        _dragProximity = clamped;
+        _dragInDropZone = inDropZone;
+        if (Visible) Redraw();
+    }
+
+    /// <summary>
+    /// Finaliza el modo objetivo de arrastre: dispara el pulso Siri si el panel fue absorbido
+    /// o oculta la barra limpiamente si se soltó fuera de la zona.
+    /// </summary>
+    public void EndDragTarget(bool absorbed)
+    {
+        if (!_dragTargetActive && !Visible) return;
+
+        _dragTargetActive = false;
+        _dragProximity = 0.0;
+        _dragInDropZone = false;
+
+        if (absorbed)
+        {
+            TriggerSiriPulseAndHide();
+        }
+        else
+        {
+            HideTab();
+        }
+    }
+
+    /// <summary>
     /// Dispara el pulso iridiscente estilo Siri y desvanece la burbuja al abrir el panel.
     /// Si animaciones están desactivadas o hay alto contraste, oculta al instante.
     /// </summary>
@@ -181,6 +293,9 @@ internal sealed class EdgeTab : LayeredForm
         bool prevHoverAnim = _hoverAnimating;
         double prevSiri = _siriPulseProgress;
         bool prevSiriPulsing = _siriPulsing;
+        bool prevDragTarget = _dragTargetActive;
+        double prevDragProx = _dragProximity;
+        bool prevDragDrop = _dragInDropZone;
 
         try
         {
@@ -190,6 +305,9 @@ internal sealed class EdgeTab : LayeredForm
             _hoverAnimating = false;
             _siriPulseProgress = Math.Clamp(siriPulseProgress, 0.0, 1.0);
             _siriPulsing = _siriPulseProgress > 0.001 && !theme.IsHighContrast;
+            _dragTargetActive = false;
+            _dragProximity = 0.0;
+            _dragInDropZone = false;
 
             var bmp = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(bmp))
@@ -208,6 +326,9 @@ internal sealed class EdgeTab : LayeredForm
             _hoverAnimating = prevHoverAnim;
             _siriPulseProgress = prevSiri;
             _siriPulsing = prevSiriPulsing;
+            _dragTargetActive = prevDragTarget;
+            _dragProximity = prevDragProx;
+            _dragInDropZone = prevDragDrop;
         }
     }
 
@@ -230,6 +351,14 @@ internal sealed class EdgeTab : LayeredForm
             ? (float)Math.Sin(pulse * Math.PI)
             : 0f;
 
+        double dragBoost = _dragTargetActive && AnimationsEnabled && !_theme.IsHighContrast
+            ? _dragProximity
+            : 0.0;
+        double highlight = Math.Clamp(Math.Max(_hoverProgress, dragBoost), 0.0, 1.0);
+        bool dragHalo = _dragTargetActive && _dragInDropZone && AnimationsEnabled && !_theme.IsHighContrast;
+        float haloIntensity = Math.Max(pulseIntensity, dragHalo ? 0.85f : 0f);
+        float haloPhase = pulseIntensity > 0.001f ? (float)pulse : 0.35f;
+
         RectangleF capsuleRect = baseRect;
         if (pulseIntensity > 0.001f)
         {
@@ -248,11 +377,12 @@ internal sealed class EdgeTab : LayeredForm
 
         if (_theme.IsHighContrast)
         {
+            bool hcActive = _hoverProgress > 0.5 || (_dragTargetActive && _dragInDropZone);
             using var bg = new SolidBrush(_theme.BackgroundOpaque);
-            using var border = RoundedBorderPen(_hoverProgress > 0.5 ? _theme.Accent : _theme.Border, Math.Max(1.5f, 1.5f * _scale));
+            using var border = RoundedBorderPen(hcActive ? _theme.Accent : _theme.Border, Math.Max(1.5f, 1.5f * _scale));
             g.FillPath(bg, path);
             g.DrawPath(border, path);
-            DrawIndicatorPill(g, capsuleRect, pulseIntensity);
+            DrawIndicatorPill(g, capsuleRect, hcActive ? 1f : pulseIntensity);
             return;
         }
 
@@ -260,8 +390,8 @@ internal sealed class EdgeTab : LayeredForm
         DrawCapsuleShadow(g, capsuleRect, radius);
 
         // Glow exterior iridiscente Siri (sin recorte gracias a los márgenes)
-        if (pulseIntensity > 0.001f)
-            DrawSiriOuterGlow(g, capsuleRect, radius, (float)pulse, pulseIntensity);
+        if (haloIntensity > 0.001f)
+            DrawSiriOuterGlow(g, capsuleRect, radius, haloPhase, haloIntensity);
 
         if (_theme.UseBlur)
         {
@@ -277,22 +407,22 @@ internal sealed class EdgeTab : LayeredForm
                 g.FillPath(previewBase, path);
             }
 
-            // Tinte de cristal suavemente más presente en hover
-            float hoverLift = (float)(_hoverProgress * 0.14);
+            // Tinte de cristal suavemente más presente en hover o proximidad de arrastre
+            float hoverLift = (float)(highlight * 0.16);
             float tintScale = Math.Clamp(_opacity / 0.72f + hoverLift, 0.50f, 1.0f);
             int overlayAlpha = ClampAlpha((int)Math.Round(_theme.Background.A * tintScale * (allowBackdrop ? 0.82f : 0.45f)));
             using (var fill = new SolidBrush(Color.FromArgb(overlayAlpha, _theme.BackgroundOpaque)))
                 g.FillPath(fill, path);
 
             // Reflejo especular vertical estilo Apple Liquid Glass (mitad superior luminosa)
-            DrawLiquidGlassSpecular(g, capsuleRect, path);
+            DrawLiquidGlassSpecular(g, capsuleRect, path, highlight);
 
-            // Destello especular interno durante el pulso Siri
-            if (pulseIntensity > 0.001f)
-                DrawSiriInnerSheen(g, capsuleRect, path, (float)pulse, pulseIntensity);
+            // Destello especular interno durante el pulso Siri o zona de absorción
+            if (haloIntensity > 0.001f)
+                DrawSiriInnerSheen(g, capsuleRect, path, haloPhase, haloIntensity);
 
             // Contorno exterior ultra sutil + borde interior luminoso de 1 px (más brillante arriba)
-            DrawLiquidGlassBorder(g, capsuleRect, radius);
+            DrawLiquidGlassBorder(g, capsuleRect, radius, highlight);
         }
         else
         {
@@ -300,18 +430,28 @@ internal sealed class EdgeTab : LayeredForm
             using var fill = new SolidBrush(_theme.BackgroundOpaque);
             g.FillPath(fill, path);
 
-            Color borderColor = _hoverProgress > 0.01
-                ? BlendColor(_theme.Border, _theme.Accent, (float)(_hoverProgress * 0.45))
+            float accentMix = _dragTargetActive && _dragInDropZone
+                ? 0.85f
+                : (float)(highlight * 0.45);
+            Color borderColor = accentMix > 0.01f
+                ? BlendColor(_theme.Border, _theme.Accent, accentMix)
                 : _theme.Border;
             using var border = RoundedBorderPen(borderColor, Math.Max(1f, _scale));
             g.DrawPath(border, path);
         }
 
-        // Borde iridiscente animado del pulso Siri
-        if (pulseIntensity > 0.001f)
-            DrawSiriBorder(g, capsuleRect, radius, (float)pulse, pulseIntensity);
+        // Borde iridiscente animado del pulso Siri o zona de absorción
+        if (haloIntensity > 0.001f)
+        {
+            DrawSiriBorder(g, capsuleRect, radius, haloPhase, haloIntensity);
+        }
+        else if (_dragTargetActive && _dragInDropZone && !AnimationsEnabled)
+        {
+            using var dropBorder = RoundedBorderPen(_theme.Accent, Math.Max(1.5f, 1.5f * _scale));
+            g.DrawPath(dropBorder, path);
+        }
 
-        DrawIndicatorPill(g, capsuleRect, pulseIntensity);
+        DrawIndicatorPill(g, capsuleRect, Math.Max(haloIntensity, (float)highlight));
     }
 
     private void DrawCapsuleShadow(Graphics g, RectangleF capsuleRect, float radius)
@@ -339,17 +479,17 @@ internal sealed class EdgeTab : LayeredForm
         }
     }
 
-    private void DrawLiquidGlassSpecular(Graphics g, RectangleF capsuleRect, GraphicsPath clipPath)
+    private void DrawLiquidGlassSpecular(Graphics g, RectangleF capsuleRect, GraphicsPath clipPath, double highlight)
     {
         if (capsuleRect.Width < 1f || capsuleRect.Height < 1f) return;
 
         int topAlpha = _theme.IsLight
-            ? ClampAlpha((int)Math.Round(150 + _hoverProgress * 45))
-            : ClampAlpha((int)Math.Round(56 + _hoverProgress * 28));
+            ? ClampAlpha((int)Math.Round(150 + highlight * 55))
+            : ClampAlpha((int)Math.Round(56 + highlight * 42));
         int midAlpha = _theme.IsLight
-            ? ClampAlpha((int)Math.Round(34 + _hoverProgress * 18))
-            : ClampAlpha((int)Math.Round(12 + _hoverProgress * 10));
-        int botAlpha = _theme.IsLight ? 0 : ClampAlpha((int)Math.Round(8 + _hoverProgress * 8));
+            ? ClampAlpha((int)Math.Round(34 + highlight * 22))
+            : ClampAlpha((int)Math.Round(12 + highlight * 14));
+        int botAlpha = _theme.IsLight ? 0 : ClampAlpha((int)Math.Round(8 + highlight * 12));
 
         using var brush = new LinearGradientBrush(
             new PointF(capsuleRect.X, capsuleRect.Top),
@@ -371,7 +511,7 @@ internal sealed class EdgeTab : LayeredForm
         g.FillPath(brush, clipPath);
     }
 
-    private void DrawLiquidGlassBorder(Graphics g, RectangleF capsuleRect, float radius)
+    private void DrawLiquidGlassBorder(Graphics g, RectangleF capsuleRect, float radius, double highlight)
     {
         if (capsuleRect.Width < 2f || capsuleRect.Height < 2f) return;
 
@@ -387,11 +527,11 @@ internal sealed class EdgeTab : LayeredForm
         if (innerRect.Width < 1f || innerRect.Height < 1f) return;
 
         int topAlpha = _theme.IsLight
-            ? ClampAlpha((int)Math.Round(215 + _hoverProgress * 30))
-            : ClampAlpha((int)Math.Round(120 + _hoverProgress * 55));
+            ? ClampAlpha((int)Math.Round(215 + highlight * 35))
+            : ClampAlpha((int)Math.Round(120 + highlight * 70));
         int botAlpha = _theme.IsLight
-            ? ClampAlpha((int)Math.Round(48 + _hoverProgress * 22))
-            : ClampAlpha((int)Math.Round(26 + _hoverProgress * 22));
+            ? ClampAlpha((int)Math.Round(48 + highlight * 26))
+            : ClampAlpha((int)Math.Round(26 + highlight * 28));
 
         Color topColor = Color.FromArgb(topAlpha, 255, 255, 255);
         Color botColor = _theme.IsLight
@@ -543,6 +683,7 @@ internal sealed class EdgeTab : LayeredForm
 
         if (m.Msg == (int)Win32.WM_APP_EDGE)
         {
+            if (_dragTargetActive) return;
             try
             {
                 int x = m.WParam.ToInt32();
@@ -558,6 +699,7 @@ internal sealed class EdgeTab : LayeredForm
 
         if (m.Msg == (int)Win32.WM_APP_LEAVE)
         {
+            if (_dragTargetActive) return;
             if (Visible && !_siriPulsing)
             {
                 SetHover(false);
@@ -570,6 +712,7 @@ internal sealed class EdgeTab : LayeredForm
 
         if (m.Msg == (int)Win32.WM_APP_CLICK)
         {
+            if (_dragTargetActive) return;
             if (!_siriPulsing)
             {
                 SetHover(false);
@@ -584,7 +727,7 @@ internal sealed class EdgeTab : LayeredForm
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (!ReactionsEnabled || _siriPulsing) return;
+        if (!ReactionsEnabled || _siriPulsing || _dragTargetActive) return;
 
         RectangleF localHit = RectangleF.Inflate(CapsuleRect(ClientSize), S(2), S(2));
         if (localHit.Contains(e.Location) || e.Location.Y <= localHit.Bottom)
@@ -606,7 +749,7 @@ internal sealed class EdgeTab : LayeredForm
 
     private void BeginFadeOut()
     {
-        if (!Visible || _siriPulsing) return;
+        if (!Visible || _siriPulsing || _dragTargetActive) return;
         _hideTimer.Stop();
         _leaveTimer.Stop();
         SetHover(false);
@@ -622,6 +765,9 @@ internal sealed class EdgeTab : LayeredForm
         _hoverAnimating = false;
         _siriPulsing = false;
         _siriPulseProgress = 0.0;
+        _dragTargetActive = false;
+        _dragProximity = 0.0;
+        _dragInDropZone = false;
     }
 
     private void SetHover(bool hovering)

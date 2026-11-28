@@ -206,15 +206,25 @@ internal sealed class MouseEdgeHook : IDisposable
             // Hover del menú (las ventanas layered pueden no recibir WM_MOUSEMOVE en algunas sesiones).
             bool overMenu = false;
             IntPtr menuHandle = IntPtr.Zero;
-            for (int i = 0; i < targets.Length; i++)
+            if (_pressedMenuHandle != IntPtr.Zero)
             {
-                if (targets[i].Menu && targets[i].Bounds.Contains(point))
+                overMenu = true;
+                menuHandle = _pressedMenuHandle;
+                Win32.PostMessage(menuHandle, Win32.WM_APP_MENU_MOVE,
+                    new IntPtr(point.X), new IntPtr(point.Y));
+            }
+            else
+            {
+                for (int i = 0; i < targets.Length; i++)
                 {
-                    overMenu = true;
-                    menuHandle = targets[i].Handle;
-                    Win32.PostMessage(menuHandle, Win32.WM_APP_MENU_MOVE,
-                        new IntPtr(point.X), new IntPtr(point.Y));
-                    break;
+                    if (targets[i].Menu && targets[i].Bounds.Contains(point))
+                    {
+                        overMenu = true;
+                        menuHandle = targets[i].Handle;
+                        Win32.PostMessage(menuHandle, Win32.WM_APP_MENU_MOVE,
+                            new IntPtr(point.X), new IntPtr(point.Y));
+                        break;
+                    }
                 }
             }
             if (!overMenu && _menuHovering && _menuHoverHandle != IntPtr.Zero)

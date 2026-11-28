@@ -136,6 +136,12 @@ internal sealed class MenuPanel : LayeredForm
     public event Action<string>? CommandRequested;
     /// <summary>Cierre del panel (clic fuera, Esc o botón Cerrar).</summary>
     public event Action? Dismissed;
+    /// <summary>Se dispara al iniciar el arrastre del panel desde una zona vacía.</summary>
+    public event Action<Point>? DragStarted;
+    /// <summary>Se dispara en cada movimiento mientras se arrastra el panel.</summary>
+    public event Action<Point>? DragMoved;
+    /// <summary>Se dispara al soltar el panel tras arrastrarlo.</summary>
+    public event Action<Point>? DragEnded;
 
     protected override bool ActivateOnShow => true;
 
@@ -223,6 +229,10 @@ internal sealed class MenuPanel : LayeredForm
     {
         _caretTimer.Stop();
         HideTooltip();
+        _dragging = false;
+        _dragScale = 1.0;
+        _dragOpacity = 1.0;
+        SetFrameAlpha(1.0);
         _hover = -1;
         _pressed = -1;
         _focusedIndex = -1;
@@ -248,10 +258,39 @@ internal sealed class MenuPanel : LayeredForm
         RequestAnimation();
     }
 
+    /// <summary>
+    /// Aplica escala y factor de opacidad durante el arrastre hacia la barra superior,
+    /// sin invalidar el caché del cromo ni asignar bitmaps extra por frame.
+    /// </summary>
+    public void SetDragAbsorption(double scale, double opacityFactor)
+    {
+        double nextScale = double.IsFinite(scale)
+            ? Math.Clamp(scale, DragAbsorption.MinPanelScale, 1.0)
+            : 1.0;
+        double nextOpacity = double.IsFinite(opacityFactor)
+            ? Math.Clamp(opacityFactor, 0.0, 1.0)
+            : 1.0;
+
+        bool scaleChanged = Math.Abs(nextScale - _dragScale) >= 0.0005;
+        bool opacityChanged = Math.Abs(nextOpacity - _dragOpacity) >= 0.0005;
+        if (!scaleChanged && !opacityChanged) return;
+
+        _dragScale = nextScale;
+        _dragOpacity = nextOpacity;
+        SetFrameAlpha(_dragOpacity);
+
+        if (!Visible) return;
+        if (scaleChanged) RenderFrame();
+        Present();
+    }
+
     /// <summary>Libera bitmaps e iconos mientras la app está suspendida.</summary>
     public void ReleaseResources()
     {
         _caretTimer.Stop();
+        _dragging = false;
+        _dragScale = 1.0;
+        _dragOpacity = 1.0;
         _icons.Clear();
         ReleaseBuffer();
     }
@@ -312,6 +351,7 @@ internal sealed class MenuPanel : LayeredForm
         double prevSearchExpand = _searchExpandProgress;
         PanelTransition prevTransition = _transition;
         int prevScroll = _scrollRows;
+        double prevDragScale = _dragScale;
         var prevHoverMap = new Dictionary<int, double>(_itemHoverProgress);
 
         try
@@ -325,6 +365,7 @@ internal sealed class MenuPanel : LayeredForm
 
             _transition = PanelTransition.None;
             _panelProgress = 1.0;
+            _dragScale = 1.0;
             _logoHoverProgress = hoverLogo ? 1.0 : 0.0;
             _searchExpandProgress = searchOpen ? 1.0 : 0.0;
             _pressed = -1;
@@ -372,6 +413,7 @@ internal sealed class MenuPanel : LayeredForm
             _searchExpandProgress = prevSearchExpand;
             _transition = prevTransition;
             _scrollRows = prevScroll;
+            _dragScale = prevDragScale;
             _itemHoverProgress.Clear();
             foreach (var kv in prevHoverMap) _itemHoverProgress[kv.Key] = kv.Value;
         }
@@ -387,6 +429,17 @@ internal sealed class MenuPanel : LayeredForm
             _chromeCache?.Dispose();
         }
         base.Dispose(disposing);
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        if (!Visible)
+        {
+            _dragging = false;
+            _dragScale = 1.0;
+            _dragOpacity = 1.0;
+        }
+        base.OnVisibleChanged(e);
     }
 
     protected override void OnDeactivate(EventArgs e)
@@ -462,6 +515,7 @@ internal sealed class MenuPanel : LayeredForm
                 Point c = Cursor.Position;
                 Location = new Point(_dragStartLocation.X + c.X - _dragStartCursor.X,
                                      _dragStartLocation.Y + c.Y - _dragStartCursor.Y);
+                DragMoved?.Invoke(c);
                 Present();
                 return;
             }
@@ -506,6 +560,15 @@ internal sealed class MenuPanel : LayeredForm
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_dragging)
+        {
+            Point c = Cursor.Position;
+            Location = new Point(_dragStartLocation.X + c.X - _dragStartCursor.X,
+                                 _dragStartLocation.Y + c.Y - _dragStartCursor.Y);
+            DragMoved?.Invoke(c);
+            Present();
+            return;
+        }
         SetHover(e.Location);
     }
 
@@ -646,6 +709,9 @@ internal sealed class MenuPanel : LayeredForm
     private void ResetInteractiveState()
     {
         _dragging = false;
+        _dragScale = 1.0;
+        _dragOpacity = 1.0;
+        SetFrameAlpha(1.0);
         _hover = -1;
         _pressed = -1;
         _focusedIndex = -1;
@@ -940,6 +1006,7 @@ internal sealed class MenuPanel : LayeredForm
             _dragStartCursor = Cursor.Position;
             _dragStartLocation = Location;
             HideTooltip();
+            DragStarted?.Invoke(_dragStartCursor);
             return;
         }
 
@@ -960,6 +1027,7 @@ internal sealed class MenuPanel : LayeredForm
         if (_dragging)
         {
             _dragging = false;
+            DragEnded?.Invoke(Cursor.Position);
             return;
         }
 
@@ -1101,6 +1169,17 @@ internal sealed class MenuPanel : LayeredForm
         GraphicsState state = g.Save();
         try
         {
+            float dragScale = (float)Math.Clamp(_dragScale, DragAbsorption.MinPanelScale, 1.0);
+            bool hasDragScale = dragScale < 0.999f;
+            if (hasDragScale)
+            {
+                float anchorX = baseRect.X + baseRect.Width / 2f;
+                float anchorY = baseRect.Y;
+                g.TranslateTransform(anchorX, anchorY);
+                g.ScaleTransform(dragScale, dragScale);
+                g.TranslateTransform(-anchorX, -anchorY);
+            }
+
             // El fondo (sombra, cristal, relleno y borde) solo cambia con el tamaño, el tema o el
             // fondo capturado: con el panel abierto se dibuja una vez y se reutiliza en cada frame.
             if (progress >= 0.999 && allowBackdrop)
@@ -1115,10 +1194,17 @@ internal sealed class MenuPanel : LayeredForm
                     DrawChrome(cg, panelRect, progress, allowBackdrop);
                     _chromeKey = key;
                 }
-                var oldMode = g.CompositingMode;
-                g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-                g.DrawImageUnscaled(_chromeCache, 0, 0);
-                g.CompositingMode = oldMode;
+                if (hasDragScale)
+                {
+                    g.DrawImage(_chromeCache, 0, 0, size.Width, size.Height);
+                }
+                else
+                {
+                    var oldMode = g.CompositingMode;
+                    g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                    g.DrawImageUnscaled(_chromeCache, 0, 0);
+                    g.CompositingMode = oldMode;
+                }
             }
             else
             {
@@ -1147,6 +1233,8 @@ internal sealed class MenuPanel : LayeredForm
     }
 
     private bool _dragging;
+    private double _dragScale = 1.0;
+    private double _dragOpacity = 1.0;
     private Point _dragStartCursor;
     private Point _dragStartLocation;
     private Bitmap? _chromeCache;

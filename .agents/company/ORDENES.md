@@ -24,6 +24,7 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-007 | hecha | **Mascota / agente de Xhanni Studios en el borde superior (reemplaza la barrita).** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-007.md` |
 | ORD-008 | cancelada (decisión del dueño: la mascota pasa a la web) | **Arrastrar el panel hacia la mascota para achicarlo y cerrarlo al soltarlo (efecto absorción).** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-008.md` |
 | ORD-009 | hecha | **Revertir la mascota en `EdgeTab` y volver a la barra Liquid Glass + pulso Siri de `62b7682`.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-009.md` |
+| ORD-010 | hecha | **Arrastrar el panel hacia la barra Liquid Glass superior para achicarlo y cerrarlo al soltarlo.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-010.md` |
 
 ### ORD-001 — detalle
 
@@ -288,3 +289,16 @@ Decisión del dueño (2026-11-28): quitar la mascota de Xhanni Haze (la mascota 
 1. Descartar cualquier cambio sin commitear de `ORD-008` (si estaba en curso) y restaurar `src/XhanniHaze/UI/EdgeTab.cs`, `src/XhanniHaze/Input/MouseEdgeHook.cs` y `tests/XhanniHaze.Tests/EdgeTabAndLogoTests.cs` al estado del commit `62b7682` (barra Liquid Glass + pulso Siri, sin mascota).
 2. Compuerta de calidad: `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias) y `dotnet test XhanniHaze.sln -c Release` en verde.
 3. Informe corto en `docs/reportes/ORD-009.md`, abrir **`APR-009`** en `APROBACIONES.md` y pedir el OK al dueño antes del commit local (sin push).
+
+### ORD-010 — detalle
+
+Pedido del dueño (2026-11-28): conservar el gesto de **arrastrar el panel hacia la barra Liquid Glass superior** (`EdgeTab`) para achicarlo progresivamente al acercarse y **cerrarlo al soltarlo cerca o encima de la barra** (misma función que la `×`), pero sobre la **barra Liquid Glass** actual (sin mascota).
+
+1. **Función pura de proximidad (`UI/DragAbsorption.cs`):** calcula `Proximity` (`0.0 → 1.0` dentro de `180 DIP`), `PanelScale` (`1.0 → 0.55` con `Motion.EaseStandard`), `PanelOpacity` (`1.0 → 0.78`) e `InDropZone` (`≤ 95 DIP` o solapando la barra Liquid Glass), escalados por DPI y preservando `InDropZone` con animaciones apagadas o Alto Contraste.
+2. **Interacción sobre la barra Liquid Glass (`MenuPanel.cs`, `EdgeTab.cs`, `AppContext.cs`, `MouseEdgeHook.cs`):**
+   - Al iniciar el arrastre del panel, la **barra Liquid Glass** se asoma arriba en el monitor actual (sin autoocultarse mientras dura el arrastre).
+   - Al acercar el panel hacia la barra, el panel se achica suavemente (`1.0 → 0.55`) sin romper `_chromeCache` ni crear bitmaps extra; la barra Liquid Glass intensifica su brillo y enciende el halo iridiscente estilo Siri cuando `InDropZone == true`.
+   - Al soltar dentro de `InDropZone`: cierra el panel (`CloseMenu()`, igual que pulsar `×`) y dispara el **pulso Siri** en la barra antes de ocultarla.
+   - Al soltar fuera: el panel vuelve a escala `1.0` y opacidad normal, y la barra se oculta limpiamente.
+   - Invariante 6: `0` timers y `0 %` CPU cuando panel y barra están ocultos o suspendidos.
+3. **Compuerta de calidad:** pruebas unitarias (`DragAbsorptionTests.cs`), `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias), `dotnet test XhanniHaze.sln -c Release` en verde, informe `docs/reportes/ORD-010.md` y **`APR-010`** pidiendo el OK al dueño antes del commit local (sin push).
