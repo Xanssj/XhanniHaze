@@ -22,6 +22,8 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-005 | hecha | **Ventana de Ajustes (sin tocar config.json) y pulido de diseño estilo Apple.** Detalle abajo. Va **antes** de ORD-004: se publica la 1.0.0 con esto incluido. | `docs/reportes/ORD-005.md` |
 | ORD-006 | hecha | **Logo Xhanni Studios en la lupa + burbuja superior Liquid Glass con efecto Siri al presionar.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-006.md` |
 | ORD-007 | hecha | **Mascota / agente de Xhanni Studios en el borde superior (reemplaza la barrita).** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-007.md` |
+| ORD-008 | cancelada (decisión del dueño: la mascota pasa a la web) | **Arrastrar el panel hacia la mascota para achicarlo y cerrarlo al soltarlo (efecto absorción).** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-008.md` |
+| ORD-009 | hecha | **Revertir la mascota en `EdgeTab` y volver a la barra Liquid Glass + pulso Siri de `62b7682`.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-009.md` |
 
 ### ORD-001 — detalle
 
@@ -252,3 +254,37 @@ Pedido del dueño (2026-11-28): reemplazar la barrita superior de `EdgeTab.cs` p
 - `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias) y `dotnet test XhanniHaze.sln -c Release` en verde (actualizar `EdgeTabAndLogoTests.cs` con `RenderPreview` de la mascota en reposo, hover mirando, pulso Siri, claro y oscuro).
 - Capturas reales en `docs/reportes/assets/` (`ord007-mascota-oscuro.png`, `ord007-mascota-claro.png`, `ord007-mascota-siri.png`) mostradas al dueño en el informe `docs/reportes/ORD-007.md`.
 - Abrir **`APR-007`** en `APROBACIONES.md` y pedir el OK al dueño antes del commit (sin push).
+
+### ORD-008 — detalle
+
+Pedido del dueño (2026-11-28): al arrastrar el panel (`MenuPanel`) hacia la mascota superior (`EdgeTab`), el panel se va **achicando** conforme se acerca y, si el usuario lo suelta cerca o encima de la mascota, **se cierra** cumpliendo exactamente la misma función que el botón `×` del panel.
+
+**1. Interacción de arrastre y absorción (`UI/MenuPanel.cs`, `UI/EdgeTab.cs`, `AppContext.cs`)** (`core`)
+- **Función pura de proximidad (testeable):** dada la posición actual del cursor / parte superior del panel y el centro de la mascota en el monitor actual, calcula:
+  - `proximity` (`0.0` fuera del rango de atracción ~`180 DIP`, sube suavemente hasta `1.0` encima de la mascota);
+  - `panelScale` (`1.0` fuera de rango → baja suavemente hasta `0.55` al acercarse, usando `Motion.EaseStandard`);
+  - `inDropZone` (`true` si está dentro del radio de cierre, ej. ≤ `95 DIP` del centro de la mascota o solapando sus bounds).
+- **Al empezar a arrastrar el panel (`DragStarted` / `DragMoved` / `DragEnded`):**
+  - `AppContext` asoma la mascota (`EdgeTab`) en modo «zona de guardado» en el borde superior del monitor del panel (manteniéndola visible sin que se oculte por timer mientras dure el arrastre).
+  - Mientras el usuario mueve el panel hacia arriba:
+    - `MenuPanel` escala su dibujo en vivo según `panelScale` (y baja suavemente la opacidad hasta ~`0.78` si `inDropZone`) sin crear bitmaps extra por frame ni romper `_chromeCache`.
+    - `EdgeTab` (la mascota) reacciona a `proximity`: mira hacia el panel, intensifica su halo menta/azul y, cuando `inDropZone == true`, enciende un brillo cálido/Siri indicando claramente que al soltarlo se cerrará.
+- **Al soltar el panel (`DragEnded`):**
+  - Si `inDropZone == true`: cierra el panel (`Dismissed` / `CloseMenu()`, igual que pulsar la `×`) y dispara el **pulso Siri + guiño** de la mascota antes de ocultarla.
+  - Si `inDropZone == false`: el panel recupera su escala `1.0` y opacidad normal en su nueva posición, y la mascota vuelve a esconderse limpiamente.
+- **Accesibilidad y rendimiento (invariante 6):**
+  - Si `!AnimationsEnabled` o Alto Contraste: omitir animación de escala progresiva, pero conservar el cierre al soltar sobre la mascota.
+  - Con panel y mascota cerrados: `0` timers y `0 %` CPU.
+
+**2. Pruebas y cierre** (`qa` + `ceo`)
+- Pruebas unitarias en `tests/XhanniHaze.Tests` para la función pura de proximidad, escala (`1.0 → 0.55`) y `inDropZone` (fuera de rango, aproximándose, encima de la mascota).
+- `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias) y `dotnet test XhanniHaze.sln -c Release` en verde.
+- Informe en `docs/reportes/ORD-008.md` y **`APR-008`** en `APROBACIONES.md` pidiendo el OK al dueño antes del commit (sin push).
+
+### ORD-009 — detalle
+
+Decisión del dueño (2026-11-28): quitar la mascota de Xhanni Haze (la mascota se reserva para la web de Xhanni Studios) y volver a la **barra/burbuja superior Liquid Glass con pulso Siri** del commit `62b7682`, manteniendo intactos Ajustes (`ORD-005`) y el logo vectorial del panel (`ORD-006`).
+
+1. Descartar cualquier cambio sin commitear de `ORD-008` (si estaba en curso) y restaurar `src/XhanniHaze/UI/EdgeTab.cs`, `src/XhanniHaze/Input/MouseEdgeHook.cs` y `tests/XhanniHaze.Tests/EdgeTabAndLogoTests.cs` al estado del commit `62b7682` (barra Liquid Glass + pulso Siri, sin mascota).
+2. Compuerta de calidad: `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias) y `dotnet test XhanniHaze.sln -c Release` en verde.
+3. Informe corto en `docs/reportes/ORD-009.md`, abrir **`APR-009`** en `APROBACIONES.md` y pedir el OK al dueño antes del commit local (sin push).

@@ -190,7 +190,7 @@ internal sealed class MouseEdgeHook : IDisposable
             }
 
             bool active = near || overTab;
-            if (active && (!_tabActive || Math.Abs(data.pt.X - _lastX) >= 3))
+            if (active && (!_tabActive || Math.Abs(data.pt.X - _lastX) >= 6))
             {
                 Win32.PostMessage(_target, Win32.WM_APP_EDGE,
                     new IntPtr(data.pt.X), new IntPtr(data.pt.Y));
