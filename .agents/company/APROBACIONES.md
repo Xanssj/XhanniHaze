@@ -20,6 +20,7 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
 | ID | Estado | Qué | Nota de Claude |
 | :--- | :--- | :--- | :--- |
 | APR-001 | aprobado | Primer commit local en `main` (base del repo Xhanni Haze, `ORD-001`, sin remoto ni push). | Aprobado *(Claude, 2026-11-27)*. En mi corrida: build Release **0 errores y 0 advertencias**, `dotnet test` **44/44**. Revisé `Launcher` (sin `cmd /c`; `.ps1` con `ArgumentList`; el resto con ShellExecute), `ConfigService` (handle creado en el constructor), `StartupService` (limpia las entradas `CleanDesk`) y que no haya red, `runas` ni `bin/` ni `obj/` en el commit (34 archivos). Commit con el mensaje propuesto, **sin remoto y sin push**. La prueba manual en el escritorio la hace el dueño. |
+| APR-005 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-005` (Ventana de Ajustes estilo Apple, menú de bandeja simplificado y pulido del panel con nombres de 2 líneas). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-005 (sin push) y cierra ORD-005 como hecha."* |
 
 ### APR-001 — detalle
 
@@ -48,3 +49,26 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
   - Bajo. No hay remoto ni push.
   - Para usuarios previos de *CleanDesk*: la migración copia `%LOCALAPPDATA%\CleanDesk\config.json` a `%LOCALAPPDATA%\XhanniHaze\config.json` sin borrar ni mover el original, y `StartupService` limpia entradas heredadas `CleanDesk` al cambiar el modo de inicio automático para evitar arranques duplicados.
   - Observación menor no bloqueante: si se edita `config.json` con JSON inválido en caliente, se conserva la última configuración válida y se registra `LastError`, pero el globo de aviso en bandeja no se dispara de inmediato (anotado en `docs/reportes/ORD-001.md`).
+
+### APR-005 — detalle
+
+- **Qué:** `git commit` local en `main` (sin push).
+  - Mensaje propuesto: `feat(ui): add Apple-style Settings window, simplify tray menu and polish 2-line panel labels (ORD-005)`
+- **Archivos:**
+  - `M src/XhanniHaze/AppContext.cs`
+  - `M src/XhanniHaze/Native/Win32.cs`
+  - `A src/XhanniHaze/Services/SettingsMapper.cs`
+  - `M src/XhanniHaze/UI/MenuPanel.cs`
+  - `A src/XhanniHaze/UI/SettingsWindow.cs`
+  - `M src/XhanniHaze/UI/TrayIcon.cs`
+  - `M tests/XhanniHaze.Tests/AccessibilityAndTrayTests.cs`
+  - `A tests/XhanniHaze.Tests/SettingsMapperTests.cs`
+  - `A docs/reportes/ORD-005.md`
+  - `M .agents/company/ORDENES.md`
+  - `M .agents/company/APROBACIONES.md`
+- **Por qué:** `ORD-005` — Ventana «Ajustes de Xhanni Haze» (sin editar `config.json` a mano), menú de bandeja simplificado y pulido del panel (nombres en 2 líneas, hover 12 px, cursor normal `Cursors.Default` manteniendo arrastre en zonas vacías, glifos a 16 px).
+- **Verificación:**
+  - `dotnet build XhanniHaze.sln -c Release -warnaserror`: **0 errores, 0 advertencias**.
+  - `dotnet test XhanniHaze.sln -c Release --no-build`: **90/90 PASS** (`0` fallos).
+  - Capturas generadas y verificadas en `docs/reportes/assets/ord005-*.png` (ignoradas por `.gitignore`).
+- **Riesgos:** Bajo. Todos los cambios en Ajustes se guardan con `ConfigService.Save()` y se aplican al instante; si un atajo está ocupado se mantiene el anterior y se avisa en la misma fila.

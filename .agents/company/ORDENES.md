@@ -19,7 +19,7 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-002 | hecha (terminada por Claude: logo vectorial sin fondo, panel que se ajusta al buscar, contraste del acento claro #0066CC) | **Diseño estilo Apple, logo con búsqueda y animaciones fluidas.** Detalle abajo. Antes de empezar, haz el commit de APR-001 (ya aprobado). Sin remoto ni push. | `docs/reportes/ORD-002.md` |
 | ORD-003 | pendiente | **Decoración navideña.** Detalle abajo. Va **después** de ORD-004 y sale como **1.1.0**: sube `<Version>` a 1.1.0, agrega la entrada en `CHANGELOG.md`, commit y push con APR, y tag `v1.1.0` + publicar el borrador solo con el OK del dueño (mismos pasos 5 a 7 de ORD-004). Idealmente publicada la primera semana de diciembre. | `docs/reportes/ORD-003.md` |
 | ORD-004 | pendiente | **Publicar Xhanni Haze 1.0.0 en GitHub (open source).** Detalle abajo. Va **antes** de ORD-003. Necesita el OK del dueño y el permiso del co-CEO. | `docs/reportes/ORD-004.md` |
-| ORD-005 | pendiente | **Ventana de Ajustes (sin tocar config.json) y pulido de diseño estilo Apple.** Detalle abajo. Va **antes** de ORD-004: se publica la 1.0.0 con esto incluido. | `docs/reportes/ORD-005.md` |
+| ORD-005 | hecha | **Ventana de Ajustes (sin tocar config.json) y pulido de diseño estilo Apple.** Detalle abajo. Va **antes** de ORD-004: se publica la 1.0.0 con esto incluido. | `docs/reportes/ORD-005.md` |
 
 ### ORD-001 — detalle
 
@@ -188,7 +188,7 @@ Ya hecho por Claude: la lupa se expande en campo de búsqueda solo al presionarl
 **3. Pulido del panel** (`core`)
 - Los nombres de los iconos pueden ocupar **2 líneas** como máximo, centradas y con "…" al final. Hoy se cortan en "Xhanni Con…". Ajusta el alto de la celda para que no salte.
 - Hover de celda con radio de 12 px, y la misma fluidez de ahora: no agregues trabajo por frame.
-- Cursor de "mover" (`SizeAll`) al pasar por una zona vacía de la cabecera, para que se note que se puede arrastrar.
+- Cursor de "mover" (`SizeAll`) al pasar por una zona vacía de la cabecera, para que se note que se puede arrastrar. *(Ajuste del dueño, 2026-11-28 00:57: **quitar** `Cursors.SizeAll` — mantener el cursor normal `Cursors.Default` en la zona vacía de la cabecera porque el cambio de cursor se ve mal; el panel igual se puede seguir arrastrando desde zonas vacías.)*
 - Campo de búsqueda expandido: píldora (radio igual a la mitad del alto) con el borde de acento solo mientras está activo.
 - Glifos de la cabecera a 16 px con el mismo grosor. Áreas de clic de 32 × 32.
 

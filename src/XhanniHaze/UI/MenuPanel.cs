@@ -792,12 +792,14 @@ internal sealed class MenuPanel : LayeredForm
         else if (hit.Kind == RegionKind.Close) hover = HoverClose;
         else hover = HoverItemBase + hit.Index;
 
+        Cursor nextCursor = hit == null
+            ? Cursors.Default
+            : hit.Kind == RegionKind.SearchField ? Cursors.IBeam : Cursors.Hand;
+        if (Cursor != nextCursor) Cursor = nextCursor;
+
         if (hover == _hover) return;
 
         _hover = hover;
-        Cursor = hit == null
-            ? Cursors.Default
-            : hit.Kind == RegionKind.SearchField ? Cursors.IBeam : Cursors.Hand;
 
         StartLogoHover(hover == HoverLogo && !_searchOpen ? 1.0 : 0.0);
 
@@ -1000,7 +1002,7 @@ internal sealed class MenuPanel : LayeredForm
             gridTop: S(52) + S(4),
             gap: S(6),
             cellW: S(88),
-            cellH: S(92),
+            cellH: S(104),
             iconSize: S(48),
             control: S(32),
             bottomPad: S(12),
@@ -1208,9 +1210,10 @@ internal sealed class MenuPanel : LayeredForm
         }
 
         // Botón ojo (ocultar/mostrar iconos)
+        float headerStroke = Math.Max(1.35f, 1.4f * _scale);
         DrawHeaderButtonBackground(g, toggleRect, _hover == HoverToggle, _pressed == HoverToggle, panelAlpha);
         Color toggleColor = _hover == HoverToggle ? _theme.TextPrimary : _theme.TextSecondary;
-        using (var eyePen = new Pen(ApplyAlpha(toggleColor, panelAlpha), Math.Max(1.25f, 1.35f * _scale))
+        using (var eyePen = new Pen(ApplyAlpha(toggleColor, panelAlpha), headerStroke)
         {
             LineJoin = LineJoin.Round,
             StartCap = LineCap.Round,
@@ -1224,7 +1227,7 @@ internal sealed class MenuPanel : LayeredForm
         // Botón cerrar
         DrawHeaderButtonBackground(g, closeRect, _hover == HoverClose, _pressed == HoverClose, panelAlpha);
         Color closeColor = _hover == HoverClose ? _theme.TextPrimary : _theme.TextSecondary;
-        using (var crossPen = new Pen(ApplyAlpha(closeColor, panelAlpha), Math.Max(1.25f, 1.35f * _scale))
+        using (var crossPen = new Pen(ApplyAlpha(closeColor, panelAlpha), headerStroke)
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round
@@ -1343,7 +1346,7 @@ internal sealed class MenuPanel : LayeredForm
             Alignment = StringAlignment.Center,
             LineAlignment = StringAlignment.Near,
             Trimming = StringTrimming.EllipsisCharacter,
-            FormatFlags = StringFormatFlags.NoWrap
+            FormatFlags = StringFormatFlags.LineLimit
         };
 
         int visibleIndex = 0;
@@ -1377,7 +1380,7 @@ internal sealed class MenuPanel : LayeredForm
 
             if (hoverAnim > 0.01)
             {
-                using var hoverPath = RoundedRectangle(cell, S(ThemePalette.ControlRadiusDip));
+                using var hoverPath = RoundedRectangle(cell, S(12));
                 using var hoverFill = new SolidBrush(ApplyAlpha(_theme.HoverFill, itemAlpha * hoverAnim));
                 g.FillPath(hoverFill, hoverPath);
             }
@@ -1386,7 +1389,7 @@ internal sealed class MenuPanel : LayeredForm
             if (isFocused)
             {
                 RectangleF focusRect = new(cell.X + 1f, cell.Y + 1f, cell.Width - 2f, cell.Height - 2f);
-                using var focusPath = RoundedRectangle(focusRect, S(ThemePalette.ControlRadiusDip));
+                using var focusPath = RoundedRectangle(focusRect, S(12));
                 using var focusPen = RoundedBorderPen(ApplyAlpha(_theme.Accent, itemAlpha), Math.Max(2f, 2f * _scale));
                 g.DrawPath(focusPen, focusPath);
             }
@@ -1414,12 +1417,12 @@ internal sealed class MenuPanel : LayeredForm
                 DrawFallbackIcon(g, iconRect, item, itemAlpha);
             }
 
-            // Nombre debajo del icono: 1 línea, 12 px, con puntos suspensivos
+            // Nombre debajo del icono: hasta 2 líneas, 12 px, centradas y con puntos suspensivos
             RectangleF labelRect = new(
                 cell.X + S(4),
                 cell.Y + S(10) + iconSize + S(6) + itemOffsetY,
                 cell.Width - S(8),
-                S(18));
+                S(34));
             using var labelBrush = new SolidBrush(ApplyAlpha(_theme.TextPrimary, itemAlpha));
             g.DrawString(item.Name, labelFont, labelBrush, labelRect, labelFormat);
         }
@@ -1503,7 +1506,7 @@ internal sealed class MenuPanel : LayeredForm
         string? iconFont = ThemeService.IconFontFamilyName;
         if (!string.IsNullOrEmpty(iconFont))
         {
-            using var font = new Font(iconFont, SFloat(14f), FontStyle.Regular, GraphicsUnit.Pixel);
+            using var font = new Font(iconFont, SFloat(16f), FontStyle.Regular, GraphicsUnit.Pixel);
             using var brush = new SolidBrush(color);
             using var fmt = new StringFormat
             {
@@ -1514,11 +1517,11 @@ internal sealed class MenuPanel : LayeredForm
             return;
         }
 
-        // Respaldo vectorial nítido (lupa)
+        // Respaldo vectorial nítido (lupa de 16 px)
         float cx = bounds.X + bounds.Width / 2f - S(1);
         float cy = bounds.Y + bounds.Height / 2f - S(1);
-        float r = S(5);
-        using var pen = new Pen(color, Math.Max(1.3f, 1.4f * _scale))
+        float r = SFloat(5.5f);
+        using var pen = new Pen(color, Math.Max(1.35f, 1.4f * _scale))
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round
@@ -1546,7 +1549,7 @@ internal sealed class MenuPanel : LayeredForm
     {
         float cx = bounds.X + bounds.Width / 2f;
         float cy = bounds.Y + bounds.Height / 2f;
-        float d = S(4);
+        float d = S(5);
         g.DrawLine(pen, cx - d, cy - d, cx + d, cy + d);
         g.DrawLine(pen, cx + d, cy - d, cx - d, cy + d);
     }

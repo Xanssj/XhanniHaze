@@ -24,6 +24,7 @@ internal sealed class AppContext : ApplicationContext
     private readonly FullscreenDetector _detector;
     private readonly TrayIcon _tray;
     private readonly Timer _watch = new();
+    private SettingsWindow? _settingsWindow;
 
     private bool _fullscreen;
     private bool _locked;
@@ -63,10 +64,8 @@ internal sealed class AppContext : ApplicationContext
 
         _tray.OpenMenu += ToggleMenu;
         _tray.ToggleDesktop += ToggleDesktopIcons;
-        _tray.Reload += () => _config.Reload();
-        _tray.EditConfig += () => Launcher.OpenText(_config.Path);
+        _tray.OpenSettings += OpenSettingsWindow;
         _tray.Exit += ExitApp;
-        _tray.StartupModeChanged += ChangeStartupMode;
 
         _config.Changed += ApplyConfig;
         _theme.ThemeChanged += ApplyTheme;
@@ -153,6 +152,8 @@ internal sealed class AppContext : ApplicationContext
         _tab.ApplyTheme(theme);
         _menu.ApplyTheme(theme);
         _tray.ApplyTheme(theme);
+        if (_settingsWindow is { IsDisposed: false })
+            _settingsWindow.ApplyTheme(theme);
     }
 
     private void ApplyConfig()
@@ -173,7 +174,8 @@ internal sealed class AppContext : ApplicationContext
         _watch.Interval = Math.Clamp(settings.Fullscreen.CheckMs, 250, 5000);
         _tray.SetHideOnFullscreen(settings.HideTrayOnFullscreen);
         _tray.SetDesktopVisible(settings.DesktopIconsVisible);
-        _tray.SetStartupMode(settings.Startup);
+        if (_settingsWindow is { IsDisposed: false })
+            _settingsWindow.SyncFromConfig();
 
         try
         {
@@ -258,13 +260,47 @@ internal sealed class AppContext : ApplicationContext
         else if (command == "exit") ExitApp();
     }
 
-    private void ChangeStartupMode(StartupMode mode)
+    private void OpenSettingsWindow()
     {
-        (bool ok, string message) = StartupService.Apply(mode, Application.ExecutablePath);
-        _config.Current.Settings.Startup = mode;
-        _config.Save();
-        ApplyConfig();
-        if (!_suspended) _tray.Balloon(ok ? "Xhanni Haze" : "Xhanni Haze · error", message);
+        if (_disposed) return;
+        if (_settingsWindow is { IsDisposed: false })
+        {
+            if (_settingsWindow.WindowState == FormWindowState.Minimized)
+                _settingsWindow.WindowState = FormWindowState.Normal;
+            _settingsWindow.BringToFront();
+            _settingsWindow.Activate();
+            return;
+        }
+
+        _settingsWindow = new SettingsWindow(
+            _config,
+            _theme.Current,
+            onConfigMutated: ApplyConfig,
+            onStartupModeChanged: mode => StartupService.Apply(mode, Application.ExecutablePath),
+            onTryRegisterHotkey: TryRegisterHotkey,
+            onOpenConfigFile: () => Launcher.OpenText(_config.Path));
+        _settingsWindow.FormClosed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Show();
+        _settingsWindow.Activate();
+    }
+
+    private bool TryRegisterHotkey(string modifiers, string key)
+    {
+        uint modBits = HotkeySpec.ParseModifiers(modifiers);
+        Keys parsedKey = HotkeySpec.ParseKey(key);
+        if (modBits == 0) return false;
+
+        bool ok = _hotkeys.Set(1, modBits, parsedKey);
+        if (ok)
+        {
+            _hotkeySignature = $"{modifiers}|{key}";
+            return true;
+        }
+
+        // Restaurar el atajo previo si el nuevo está ocupado
+        HotkeyModel prev = _config.Current.Settings.Hotkey;
+        _hotkeys.Set(1, HotkeySpec.ParseModifiers(prev.Modifiers), HotkeySpec.ParseKey(prev.Key));
+        return false;
     }
 
     private int S(int dip) => (int)Math.Round(dip * _scale);
@@ -309,6 +345,8 @@ internal sealed class AppContext : ApplicationContext
         _menu.LocationChanged -= OnWindowGeometryChanged;
         _menu.SizeChanged -= OnWindowGeometryChanged;
 
+        _settingsWindow?.Dispose();
+        _settingsWindow = null;
         _tab.Dispose();
         _menu.Dispose();
         _tray.Dispose();

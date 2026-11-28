@@ -98,25 +98,12 @@ public sealed class AccessibilityAndTrayTests
             {
                 "Abrir panel",
                 "Ocultar iconos del escritorio",
-                "Recargar configuración",
-                "Editar configuración",
-                "Iniciar con Windows",
+                "Ajustes…",
                 "Salir de Xhanni Haze"
             },
             topItems.Select(i => i.Text).ToArray());
 
-        ToolStripMenuItem startupMenu = topItems.Single(i => i.Text == "Iniciar con Windows");
-        ToolStripMenuItem[] startupSubItems = startupMenu.DropDownItems.OfType<ToolStripMenuItem>().ToArray();
-        Assert.Equal(
-            new[]
-            {
-                "Al iniciar sesión",
-                "Con el Programador de tareas",
-                "No"
-            },
-            startupSubItems.Select(i => i.Text).ToArray());
-
-        foreach (ToolStripMenuItem item in topItems.Concat(startupSubItems))
+        foreach (ToolStripMenuItem item in topItems)
         {
             Assert.False(string.IsNullOrWhiteSpace(item.AccessibleName));
             Assert.DoesNotContain("HKCU", item.Text ?? string.Empty, StringComparison.OrdinalIgnoreCase);

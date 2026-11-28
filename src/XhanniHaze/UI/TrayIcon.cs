@@ -14,12 +14,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _openItem;
     private readonly ToolStripMenuItem _desktopItem;
-    private readonly ToolStripMenuItem _reloadItem;
-    private readonly ToolStripMenuItem _editConfigItem;
-    private readonly ToolStripMenuItem _startupItem;
-    private readonly ToolStripMenuItem _registryItem;
-    private readonly ToolStripMenuItem _taskItem;
-    private readonly ToolStripMenuItem _noneItem;
+    private readonly ToolStripMenuItem _settingsItem;
     private readonly ToolStripMenuItem _exitItem;
 
     private ThemePalette _theme = ThemeService.ReadFromSystem();
@@ -27,10 +22,8 @@ internal sealed class TrayIcon : IDisposable
 
     public event Action? OpenMenu;
     public event Action? ToggleDesktop;
-    public event Action? Reload;
-    public event Action? EditConfig;
+    public event Action? OpenSettings;
     public event Action? Exit;
-    public event Action<StartupMode>? StartupModeChanged;
 
     internal ContextMenuStrip Menu => _menu;
 
@@ -46,31 +39,13 @@ internal sealed class TrayIcon : IDisposable
 
         _openItem = CreateItem("Abrir panel", (_, _) => OpenMenu?.Invoke());
         _desktopItem = CreateItem("Ocultar iconos del escritorio", (_, _) => ToggleDesktop?.Invoke());
-        _reloadItem = CreateItem("Recargar configuración", (_, _) => Reload?.Invoke());
-        _editConfigItem = CreateItem("Editar configuración", (_, _) => EditConfig?.Invoke());
-
-        _startupItem = new ToolStripMenuItem("Iniciar con Windows")
-        {
-            AccessibleName = "Iniciar con Windows"
-        };
-        _registryItem = CreateItem("Al iniciar sesión",
-            (_, _) => StartupModeChanged?.Invoke(StartupMode.Registry));
-        _taskItem = CreateItem("Con el Programador de tareas",
-            (_, _) => StartupModeChanged?.Invoke(StartupMode.Task));
-        _noneItem = CreateItem("No",
-            (_, _) => StartupModeChanged?.Invoke(StartupMode.None));
-        _startupItem.DropDownItems.Add(_registryItem);
-        _startupItem.DropDownItems.Add(_taskItem);
-        _startupItem.DropDownItems.Add(_noneItem);
-
+        _settingsItem = CreateItem("Ajustes…", (_, _) => OpenSettings?.Invoke());
         _exitItem = CreateItem("Salir de Xhanni Haze", (_, _) => Exit?.Invoke());
 
         _menu.Items.Add(_openItem);
         _menu.Items.Add(_desktopItem);
         _menu.Items.Add(new ToolStripSeparator());
-        _menu.Items.Add(_reloadItem);
-        _menu.Items.Add(_editConfigItem);
-        _menu.Items.Add(_startupItem);
+        _menu.Items.Add(_settingsItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(_exitItem);
 
@@ -95,13 +70,6 @@ internal sealed class TrayIcon : IDisposable
         string text = visible ? "Ocultar iconos del escritorio" : "Mostrar iconos del escritorio";
         _desktopItem.Text = text;
         _desktopItem.AccessibleName = text;
-    }
-
-    public void SetStartupMode(StartupMode mode)
-    {
-        _registryItem.Checked = mode == StartupMode.Registry;
-        _taskItem.Checked = mode == StartupMode.Task;
-        _noneItem.Checked = mode == StartupMode.None;
     }
 
     public void SetHideOnFullscreen(bool hide) => _hideOnFullscreen = hide;
