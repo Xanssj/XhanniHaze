@@ -25,6 +25,7 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
 | APR-007 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-007` (Mascota / agente vectorial de Xhanni Studios en el borde superior con seguimiento ocular y pulso Siri). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-007 (sin push) y cierra ORD-007 como hecha."* |
 | APR-009 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-009` (Revertir mascota en `EdgeTab` y volver a la barra Liquid Glass + pulso Siri de `62b7682`). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-009 (sin push) y cierra ORD-009 como hecha."* |
 | APR-010 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-010` (Arrastrar el panel hacia la barra Liquid Glass superior para achicarlo y cerrarlo al soltarlo, sin mascota). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-010 (sin push) y cierra ORD-010 como hecha."* |
+| APR-004 | aprobado (dueño, 2026-11-28) | Publicar `Xanssj/XhanniHaze` en GitHub (público, GPLv3), push `main` y tag `v1.0.0` (borrador de release; publicación del borrador requiere OK final). | OK del dueño en chat (2026-11-28): *"yo ya probé la app y el co-CEO ya me pasó todo con permiso completo (anótalo como 'aprobado (dueño, 2026-11-28)' en APR-004)."* |
 
 ### APR-001 — detalle
 
@@ -154,3 +155,13 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
   - `dotnet test XhanniHaze.sln -c Release --no-build`: **142/142 PASS** (`0` fallos, +33 pruebas nuevas en `DragAbsorptionTests.cs`).
   - Auditoría de seguridad y rendimiento (`qa`): 6/6 invariantes de `AGENTS.md` cumplidos (`MouseEdgeHook` O(1), `0` timers y `0 %` CPU al ocultar/suspender, cierre funcional preservado sin animaciones o en Alto Contraste).
 - **Riesgos:** Bajo. No agrega timers extra ni modifica archivos del usuario; al soltar fuera de la zona de cierre el panel recupera escala `1.0` y opacidad normal en su nueva posición.
+
+### APR-004 — detalle
+
+- **Qué:** Crear repositorio público `Xanssj/XhanniHaze` en GitHub, `git push` de `main`, y subir tag `v1.0.0` para generar el borrador de release (sin publicar el borrador hasta recibir el OK final del dueño).
+- **Por qué:** `ORD-004` — Publicar **Xhanni Haze 1.0.0** como software libre bajo GNU GPLv3.
+- **Confirmaciones obligatorias del dueño (2026-11-28):**
+  1. App probada por el dueño: *"yo ya probé la app"*
+  2. Permiso del co-CEO (autor del código original): *"el co-CEO ya me pasó todo con permiso completo"*
+- **Verificación:** compuerta de calidad Release (`-warnaserror`, 142/142 pruebas) y revisión `git grep` de datos privados antes del push.
+- **Riesgos:** Repositorio público permanente; se revisa previamente que no haya datos privados, `bin/`, `obj/` ni `docs/reportes/assets/` en el árbol versionado.
