@@ -20,6 +20,7 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-003 | pendiente | **Decoración navideña.** Detalle abajo. Va **después** de ORD-004 y sale como **1.1.0**: sube `<Version>` a 1.1.0, agrega la entrada en `CHANGELOG.md`, commit y push con APR, y tag `v1.1.0` + publicar el borrador solo con el OK del dueño (mismos pasos 5 a 7 de ORD-004). Idealmente publicada la primera semana de diciembre. | `docs/reportes/ORD-003.md` |
 | ORD-004 | pendiente | **Publicar Xhanni Haze 1.0.0 en GitHub (open source).** Detalle abajo. Va **antes** de ORD-003. Necesita el OK del dueño y el permiso del co-CEO. | `docs/reportes/ORD-004.md` |
 | ORD-005 | hecha | **Ventana de Ajustes (sin tocar config.json) y pulido de diseño estilo Apple.** Detalle abajo. Va **antes** de ORD-004: se publica la 1.0.0 con esto incluido. | `docs/reportes/ORD-005.md` |
+| ORD-006 | hecha | **Logo Xhanni Studios en la lupa + burbuja superior Liquid Glass con efecto Siri al presionar.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-006.md` |
 
 ### ORD-001 — detalle
 
@@ -118,7 +119,7 @@ Sigue las reglas comunes de `D:\XhanniStudios\navidad-2026.md`. En Xhanni Haze:
 - **Burbuja superior:** una fila de 5 a 7 luces de 3 px (dorado `#E8B04B` y menta `#8FE3C3` alternados) dentro de la burbuja, con parpadeo lento y desfasado.
 - **Panel:** a lo sumo 20 copos de 2 a 3 px, blancos al 35 % o menos, cayendo lento detrás de los iconos. Solo mientras el panel está abierto; cerrado, cero CPU.
 - **Bandeja:** opción "Decoración navideña" con check, que se guarda en `config.json` (`seasonalDecor`, por defecto `true`).
-- **Fechas:** encendida del 1 de diciembre al 6 de enero. La lógica va en una función pura con prueba (30/11 apagada; 1/12 y 6/1 encendida; 7/1 apagada).
+- **Fechas (decisión del dueño, 2026-11-28):** **Navidad** del 28 de noviembre al 30 de diciembre; **Año Nuevo** del 31 de diciembre al 2 de enero (luces dorado `#E8B04B` + champagne `#FFF6DF`, sin nieve o destellos muy suaves); **modo normal** desde el 3 de enero. La lógica va en una función pura con prueba (27/11 apagada; 28/11 y 30/12 Navidad; 31/12 y 2/1 Año Nuevo; 3/1 apagada).
 - **Accesibilidad:** con las animaciones de Windows apagadas, luces fijas y sin nieve. En alto contraste, sin decoración.
 - **Rendimiento (lo más importante):** la nieve no puede volver a hacer lento el hover. Dibuja los copos en el mismo frame (sin un segundo temporizador) y a 30 fps como máximo. Si el panel ya está quieto, no redibujes el fondo en caché (`_chromeCache`) por la nieve.
 - **Cierre:** compuerta de calidad, capturas con y sin decoración en el informe, y APR-003 para el commit.
@@ -198,3 +199,30 @@ Ya hecho por Claude: la lupa se expande en campo de búsqueda solo al presionarl
 - Informe y APR-005.
 
 **Fuera de alcance:** opciones nuevas fuera de esta lista, temas personalizados, cambiar de WinForms.
+
+### ORD-006 — detalle
+
+Pedido del dueño (2026-11-28): (1) que en el botón de la esquina superior izquierda del panel aparezca el **logo de Xhanni Studios** en lugar de la lupa fija, y (2) darle a la **burbuja / isla superior del escritorio** (`UI/EdgeTab.cs`) un aspecto **Liquid Glass estilo Apple** con un **efecto luminoso estilo Siri / Apple Intelligence al presionarla**.
+
+**1. Logo de Xhanni Studios → lupa en `UI/MenuPanel.cs`** (`core`)
+- En reposo (buscador cerrado y sin hover), el botón de la esquina superior izquierda (`32 × 32`) muestra el **logo vectorial de Xhanni Studios** (la X limpia con anillo/punto menta `#8FE3C3` y trazos nítidos sin fondo; puedes tomar como referencia el dibujo vectorial que existía en el commit `18ee24f` o `D:\XhanniStudios\allmighty\Marca\svg\logo-servidor.svg`, renderizado vectorial nítido a 18–20 px, sin bitmap borroso).
+- Al pasar el cursor sobre el botón (`_logoHoverProgress`), el logo hace un crossfade suave (`150 ms`) a la **lupa** de `16 px`, con tooltip `"Buscar (Ctrl+F)"`. Al salir el cursor, vuelve al logo.
+- Al hacer clic (o `Ctrl+F`), se expande el campo de búsqueda en píldora igual que ahora.
+
+**2. Burbuja superior Liquid Glass + efecto Siri al presionar en `UI/EdgeTab.cs` y `AppContext.cs`** (`core`)
+- **Material Liquid Glass (reposo y hover):**
+  - Aumentar el área interna de dibujo con margen sutil para sombra y glow exterior (sin recortar el halo) manteniendo la cápsula centrada y proporcionada en el borde superior.
+  - Vidrio translúcido real (`DrawGlass` con blur del fondo capturado), gradiente vertical sutil de luz en la mitad superior (reflejo especular estilo Apple Liquid Glass), borde interior luminoso de 1 px (más brillante arriba, suave abajo) y píldora/indicador central refinado que reacciona suavemente al hover.
+  - En modo claro y oscuro, que se vea nítido sobre fondos claros y oscuros. Si Windows tiene apagados los efectos de transparencia o está en alto contraste, degradar limpiamente a fondo sólido / colores del sistema.
+- **Efecto Siri / Apple Intelligence al hacer clic:**
+  - Al presionar la burbuja, antes/durante la apertura del panel, disparar una animación corta y fluida (`220–280 ms`, respetando `Motion.EaseStandard` y el refresh rate del monitor):
+    - Un **halo/borde iridiscente animado** (gradiente luminoso en movimiento alrededor de la cápsula con tonos de la marca + Siri: azul `#2997FF`, menta `#8FE3C3`, violeta `#9D7BFF` y destello blanco suave) + un ligero pulso/bloom suave (`1.0 → 1.06 → 1.0` o destello interno) antes de desvanecerse hacia el panel.
+    - La apertura del panel sigue sintiéndose instantánea (no bloquear 500 ms; el pulso acompaña la transición de apertura o arranca al instante del clic).
+  - **Accesibilidad y rendimiento (invariante 6):**
+    - Si `SPI_GETCLIENTAREAANIMATION` está apagado (`!AnimationsEnabled`) o en alto contraste: sin pulso ni animación, abre directo.
+    - Cuando la burbuja está oculta o la app suspendida: **0 timers corriendo y 0 % CPU**.
+
+**3. Pruebas y cierre** (`qa` + `ceo`)
+- `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias) y `dotnet test XhanniHaze.sln -c Release` en verde (incluyendo prueba de `RenderPreview` de `EdgeTab` en reposo, hover y pulso Siri en claro/oscuro, y de `MenuPanel` con logo en reposo y lupa en hover).
+- Capturas en `docs/reportes/assets/` (logo en panel, burbuja Liquid Glass y pulso Siri) y reporte en `docs/reportes/ORD-006.md`.
+- Abrir **`APR-006`** en `APROBACIONES.md` y pedir el OK al dueño antes del commit (sin push).

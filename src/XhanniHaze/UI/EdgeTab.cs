@@ -1,30 +1,67 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Windows.Forms;
 using XhanniHaze.Native;
 using Timer = System.Windows.Forms.Timer;
 
 namespace XhanniHaze.UI;
 
-/// <summary>Burbuja translúcida centrada en el borde superior del monitor.</summary>
+/// <summary>
+/// Burbuja superior Liquid Glass centrada en el borde del monitor,
+/// con pulso iridiscente estilo Siri al presionar.
+/// </summary>
 internal sealed class EdgeTab : LayeredForm
 {
     private const int LeaveGraceMs = 120;
+    private const int PadXDip = 14;
+    private const int PadTopDip = 8;
+    private const int PadBottomDip = 14;
 
     private readonly Timer _hideTimer = new();
     private readonly Timer _leaveTimer = new() { Interval = LeaveGraceMs };
     private ThemePalette _theme = ThemeService.ReadFromSystem();
     private float _opacity = 0.72f;
+    private float _scale = 1f;
+    private int _capsuleWidth = 160;
+    private int _capsuleHeight = 16;
+
     private double _hoverProgress;
     private double _hoverFrom;
     private double _hoverTarget;
     private long _hoverStartMs;
     private bool _hoverAnimating;
 
+    private bool _siriPulsing;
+    private long _siriPulseStartMs;
+    private double _siriPulseProgress;
+
     public event Action? Clicked;
 
     /// <summary>False mientras la aplicación está suspendida.</summary>
     public bool ReactionsEnabled { get; set; } = true;
+
+    /// <summary>Altura visible de la cápsula (sin márgenes de sombra/glow).</summary>
+    public int CapsuleHeight => _capsuleHeight;
+
+    /// <summary>Distancia desde el borde superior de la ventana hasta el borde inferior de la cápsula.</summary>
+    public int CapsuleBottomOffset => S(PadTopDip) + _capsuleHeight;
+
+    /// <summary>Rectángulo interactivo en coordenadas de pantalla (incluye el borde superior hasta la cápsula).</summary>
+    public Rectangle HitBounds
+    {
+        get
+        {
+            int padX = S(PadXDip);
+            int padTop = S(PadTopDip);
+            int extra = S(2);
+            return new Rectangle(
+                Left + padX - extra,
+                Top,
+                _capsuleWidth + extra * 2,
+                padTop + _capsuleHeight + extra);
+        }
+    }
 
     public EdgeTab()
     {
@@ -32,9 +69,8 @@ internal sealed class EdgeTab : LayeredForm
         AccessibleRole = AccessibleRole.PushButton;
         _hideTimer.Tick += (_, _) => BeginFadeOut();
         _leaveTimer.Tick += (_, _) => BeginFadeOut();
-        Width = 160;
-        Height = 16;
         AnimationsEnabled = _theme.AnimationsEnabled;
+        UpdateWindowSize();
     }
 
     public void ApplyTheme(ThemePalette theme)
@@ -44,22 +80,23 @@ internal sealed class EdgeTab : LayeredForm
         if (Visible) Redraw();
     }
 
-    public void Configure(int tabWidth, int tabHeight, double opacity, int hideAfterMs)
+    public void Configure(int tabWidth, int tabHeight, double opacity, int hideAfterMs, float scale = 1f)
     {
+        _capsuleWidth = Math.Max(40, tabWidth);
+        _capsuleHeight = Math.Max(8, tabHeight);
         _opacity = (float)Math.Clamp(opacity, 0.08, 1.0);
+        _scale = Math.Clamp(scale, 0.75f, 3f);
         _hideTimer.Interval = Math.Clamp(hideAfterMs, 300, 60000);
-        if (Width != tabWidth || Height != tabHeight)
-        {
-            Width = tabWidth;
-            Height = tabHeight;
-            ReleaseBuffer();
-        }
+        UpdateWindowSize();
         if (Visible) Redraw();
     }
 
     /// <summary>Se coloca fija en el centro del monitor, sin seguir la X del cursor.</summary>
     public void ShowAt(RECT monitor)
     {
+        _siriPulsing = false;
+        _siriPulseProgress = 0.0;
+
         int left = monitor.Left + (monitor.Right - monitor.Left - Width) / 2;
         Rectangle target = new(left, monitor.Top, Width, Height);
         bool reposition = Bounds != target;
@@ -90,56 +127,410 @@ internal sealed class EdgeTab : LayeredForm
         _hideTimer.Start();
     }
 
-    /// <summary>Oculta la burbuja; en suspensión se hace sin animación.</summary>
-    public void HideTab(bool immediate = false)
+    /// <summary>
+    /// Dispara el pulso iridiscente estilo Siri y desvanece la burbuja al abrir el panel.
+    /// Si animaciones están desactivadas o hay alto contraste, oculta al instante.
+    /// </summary>
+    public void TriggerSiriPulseAndHide()
     {
         _hideTimer.Stop();
         _leaveTimer.Stop();
-        _hoverProgress = 0;
-        _hoverTarget = 0;
+        _hoverTarget = 0.0;
         _hoverAnimating = false;
+
+        if (!Visible || !AnimationsEnabled || _theme.IsHighContrast)
+        {
+            ResetAnimationState();
+            HideNow();
+            return;
+        }
+
+        _siriPulsing = true;
+        _siriPulseProgress = 0.0;
+        _siriPulseStartMs = Environment.TickCount64;
+        SetFrameAlpha(1.0);
+        RenderFrame();
+        Present();
+        RequestAnimation();
+    }
+
+    /// <summary>Oculta la burbuja; en suspensión se hace sin animación.</summary>
+    public void HideTab(bool immediate = false)
+    {
+        ResetAnimationState();
         if (immediate) HideNow();
         else FadeOut(durationMs: Motion.PanelCloseMs);
     }
 
-    protected override void Draw(Graphics g, Size size)
+    /// <summary>Detiene toda animación y libera buffers GDI mientras la app está suspendida.</summary>
+    public void ReleaseResources()
     {
-        // Radio = mitad de la altura: burbuja tipo cápsula con el mismo borde limpio.
-        float radius = size.Height / 2f;
-        RectangleF rect = new(0.5f, 0.5f, size.Width - 1f, size.Height - 1f);
-        using GraphicsPath path = RoundedRectangle(rect, radius);
+        ResetAnimationState();
+        ReleaseBuffer();
+    }
+
+    /// <summary>
+    /// Renderiza de forma determinista la burbuja en un Bitmap (sin premultiplicar)
+    /// para QA visual y pruebas, sin requerir ventana HWND visible.
+    /// </summary>
+    internal Bitmap RenderPreview(ThemePalette theme, bool hover = false, double siriPulseProgress = 0.0)
+    {
+        ThemePalette prevTheme = _theme;
+        double prevHover = _hoverProgress;
+        double prevHoverTarget = _hoverTarget;
+        bool prevHoverAnim = _hoverAnimating;
+        double prevSiri = _siriPulseProgress;
+        bool prevSiriPulsing = _siriPulsing;
+
+        try
+        {
+            _theme = theme;
+            _hoverProgress = hover ? 1.0 : 0.0;
+            _hoverTarget = _hoverProgress;
+            _hoverAnimating = false;
+            _siriPulseProgress = Math.Clamp(siriPulseProgress, 0.0, 1.0);
+            _siriPulsing = _siriPulseProgress > 0.001 && !theme.IsHighContrast;
+
+            var bmp = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                ConfigureGraphics(g);
+                g.Clear(Color.Transparent);
+                DrawCore(g, new Size(Width, Height), allowBackdrop: false);
+            }
+            return bmp;
+        }
+        finally
+        {
+            _theme = prevTheme;
+            _hoverProgress = prevHover;
+            _hoverTarget = prevHoverTarget;
+            _hoverAnimating = prevHoverAnim;
+            _siriPulseProgress = prevSiri;
+            _siriPulsing = prevSiriPulsing;
+        }
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        if (!Visible) ResetAnimationState();
+        base.OnVisibleChanged(e);
+    }
+
+    protected override void Draw(Graphics g, Size size)
+        => DrawCore(g, size, allowBackdrop: true);
+
+    private void DrawCore(Graphics g, Size size, bool allowBackdrop)
+    {
+        RectangleF baseRect = CapsuleRect(size);
+        double pulse = !_theme.IsHighContrast && _siriPulsing
+            ? Math.Clamp(_siriPulseProgress, 0.0, 1.0)
+            : 0.0;
+        float pulseIntensity = pulse > 0.001 && pulse < 0.999
+            ? (float)Math.Sin(pulse * Math.PI)
+            : 0f;
+
+        RectangleF capsuleRect = baseRect;
+        if (pulseIntensity > 0.001f)
+        {
+            float bloomScale = 1.0f + 0.055f * pulseIntensity;
+            float w = baseRect.Width * bloomScale;
+            float h = baseRect.Height * bloomScale;
+            capsuleRect = new RectangleF(
+                baseRect.X + (baseRect.Width - w) / 2f,
+                baseRect.Y + (baseRect.Height - h) / 2f,
+                w,
+                h);
+        }
+
+        float radius = capsuleRect.Height / 2f;
+        using GraphicsPath path = RoundedRectangle(capsuleRect, radius);
 
         if (_theme.IsHighContrast)
         {
             using var bg = new SolidBrush(_theme.BackgroundOpaque);
-            using var border = RoundedBorderPen(_hoverProgress > 0.5 ? _theme.Accent : _theme.Border, 1.5f);
+            using var border = RoundedBorderPen(_hoverProgress > 0.5 ? _theme.Accent : _theme.Border, Math.Max(1.5f, 1.5f * _scale));
             g.FillPath(bg, path);
             g.DrawPath(border, path);
+            DrawIndicatorPill(g, capsuleRect, pulseIntensity);
+            return;
         }
-        else if (_theme.UseBlur)
+
+        // Sombra exterior suave para contraste tanto sobre fondos claros como oscuros
+        DrawCapsuleShadow(g, capsuleRect, radius);
+
+        // Glow exterior iridiscente Siri (sin recorte gracias a los márgenes)
+        if (pulseIntensity > 0.001f)
+            DrawSiriOuterGlow(g, capsuleRect, radius, (float)pulse, pulseIntensity);
+
+        if (_theme.UseBlur)
         {
-            // Acrílico suave con tinte del tema al 72 %
-            DrawGlass(g, size, radius, _theme.BackgroundOpaque, 235, _theme.Background.A);
-            int overlayAlpha = ClampAlpha((int)Math.Round(_theme.Background.A * Math.Clamp(_opacity / 0.72f, 0.55f, 1.0f)));
-            using var fill = new SolidBrush(Color.FromArgb(overlayAlpha, _theme.BackgroundOpaque));
+            if (allowBackdrop)
+            {
+                DrawGlass(g, capsuleRect, radius, _theme.BackgroundOpaque, 238, _theme.Background.A);
+            }
+            else
+            {
+                // Base translúcida para RenderPreview sin captura de pantalla en vivo
+                int previewBaseAlpha = _theme.IsLight ? 205 : 195;
+                using var previewBase = new SolidBrush(Color.FromArgb(previewBaseAlpha, _theme.BackgroundOpaque));
+                g.FillPath(previewBase, path);
+            }
+
+            // Tinte de cristal suavemente más presente en hover
+            float hoverLift = (float)(_hoverProgress * 0.14);
+            float tintScale = Math.Clamp(_opacity / 0.72f + hoverLift, 0.50f, 1.0f);
+            int overlayAlpha = ClampAlpha((int)Math.Round(_theme.Background.A * tintScale * (allowBackdrop ? 0.82f : 0.45f)));
+            using (var fill = new SolidBrush(Color.FromArgb(overlayAlpha, _theme.BackgroundOpaque)))
+                g.FillPath(fill, path);
+
+            // Reflejo especular vertical estilo Apple Liquid Glass (mitad superior luminosa)
+            DrawLiquidGlassSpecular(g, capsuleRect, path);
+
+            // Destello especular interno durante el pulso Siri
+            if (pulseIntensity > 0.001f)
+                DrawSiriInnerSheen(g, capsuleRect, path, (float)pulse, pulseIntensity);
+
+            // Contorno exterior ultra sutil + borde interior luminoso de 1 px (más brillante arriba)
+            DrawLiquidGlassBorder(g, capsuleRect, radius);
+        }
+        else
+        {
+            // Sin transparencia en Windows: fondo sólido limpio sin desenfoque
+            using var fill = new SolidBrush(_theme.BackgroundOpaque);
             g.FillPath(fill, path);
 
             Color borderColor = _hoverProgress > 0.01
                 ? BlendColor(_theme.Border, _theme.Accent, (float)(_hoverProgress * 0.45))
                 : _theme.Border;
-            using var border = RoundedBorderPen(borderColor, 1f);
-            g.DrawPath(border, path);
-        }
-        else
-        {
-            // Sin transparencia: fondo sólido sin desenfoque
-            using var fill = new SolidBrush(_theme.BackgroundOpaque);
-            using var border = RoundedBorderPen(_theme.Border, 1f);
-            g.FillPath(fill, path);
+            using var border = RoundedBorderPen(borderColor, Math.Max(1f, _scale));
             g.DrawPath(border, path);
         }
 
-        DrawMark(g, size);
+        // Borde iridiscente animado del pulso Siri
+        if (pulseIntensity > 0.001f)
+            DrawSiriBorder(g, capsuleRect, radius, (float)pulse, pulseIntensity);
+
+        DrawIndicatorPill(g, capsuleRect, pulseIntensity);
+    }
+
+    private void DrawCapsuleShadow(Graphics g, RectangleF capsuleRect, float radius)
+    {
+        int baseAlpha = _theme.IsLight ? 46 : 74;
+        const int layers = 4;
+        for (int i = layers; i >= 1; i--)
+        {
+            float t = i / (float)layers;
+            float spreadX = i * 1.6f * _scale;
+            float spreadY = i * 1.4f * _scale;
+            float offsetY = (1.0f + i * 1.15f) * _scale;
+            int alpha = ClampAlpha((int)Math.Round(baseAlpha * (1.0f - t * 0.72f) / layers * 1.35f));
+            if (alpha <= 0) continue;
+
+            RectangleF r = new(
+                capsuleRect.X - spreadX * 0.55f,
+                capsuleRect.Y + offsetY - spreadY * 0.25f,
+                capsuleRect.Width + spreadX * 1.1f,
+                capsuleRect.Height + spreadY * 0.75f);
+
+            using GraphicsPath sp = RoundedRectangle(r, radius + spreadY * 0.45f);
+            using SolidBrush sb = new(Color.FromArgb(alpha, 0, 0, 0));
+            g.FillPath(sb, sp);
+        }
+    }
+
+    private void DrawLiquidGlassSpecular(Graphics g, RectangleF capsuleRect, GraphicsPath clipPath)
+    {
+        if (capsuleRect.Width < 1f || capsuleRect.Height < 1f) return;
+
+        int topAlpha = _theme.IsLight
+            ? ClampAlpha((int)Math.Round(150 + _hoverProgress * 45))
+            : ClampAlpha((int)Math.Round(56 + _hoverProgress * 28));
+        int midAlpha = _theme.IsLight
+            ? ClampAlpha((int)Math.Round(34 + _hoverProgress * 18))
+            : ClampAlpha((int)Math.Round(12 + _hoverProgress * 10));
+        int botAlpha = _theme.IsLight ? 0 : ClampAlpha((int)Math.Round(8 + _hoverProgress * 8));
+
+        using var brush = new LinearGradientBrush(
+            new PointF(capsuleRect.X, capsuleRect.Top),
+            new PointF(capsuleRect.X, capsuleRect.Bottom),
+            Color.FromArgb(topAlpha, 255, 255, 255),
+            Color.FromArgb(botAlpha, 255, 255, 255));
+        brush.InterpolationColors = new ColorBlend
+        {
+            Colors = new[]
+            {
+                Color.FromArgb(topAlpha, 255, 255, 255),
+                Color.FromArgb(midAlpha, 255, 255, 255),
+                Color.FromArgb(0, 255, 255, 255),
+                Color.FromArgb(botAlpha, 255, 255, 255)
+            },
+            Positions = new[] { 0.0f, 0.46f, 0.62f, 1.0f }
+        };
+
+        g.FillPath(brush, clipPath);
+    }
+
+    private void DrawLiquidGlassBorder(Graphics g, RectangleF capsuleRect, float radius)
+    {
+        if (capsuleRect.Width < 2f || capsuleRect.Height < 2f) return;
+
+        // Halo exterior ultrafino oscuro para definir el borde sobre fondos muy claros
+        using (GraphicsPath outerPath = RoundedRectangle(capsuleRect, radius))
+        using (var outerPen = new Pen(Color.FromArgb(_theme.IsLight ? 28 : 42, 0, 0, 0), 1f) { LineJoin = LineJoin.Round })
+        {
+            g.DrawPath(outerPen, outerPath);
+        }
+
+        // Borde interior luminoso de 1 px (más brillante arriba, más suave abajo)
+        RectangleF innerRect = RectangleF.Inflate(capsuleRect, -0.5f, -0.5f);
+        if (innerRect.Width < 1f || innerRect.Height < 1f) return;
+
+        int topAlpha = _theme.IsLight
+            ? ClampAlpha((int)Math.Round(215 + _hoverProgress * 30))
+            : ClampAlpha((int)Math.Round(120 + _hoverProgress * 55));
+        int botAlpha = _theme.IsLight
+            ? ClampAlpha((int)Math.Round(48 + _hoverProgress * 22))
+            : ClampAlpha((int)Math.Round(26 + _hoverProgress * 22));
+
+        Color topColor = Color.FromArgb(topAlpha, 255, 255, 255);
+        Color botColor = _theme.IsLight
+            ? Color.FromArgb(botAlpha, 255, 255, 255)
+            : Color.FromArgb(botAlpha, 255, 255, 255);
+
+        using var borderBrush = new LinearGradientBrush(
+            new PointF(innerRect.X, innerRect.Top),
+            new PointF(innerRect.X, innerRect.Bottom),
+            topColor,
+            botColor);
+        using var borderPen = new Pen(borderBrush, Math.Max(1f, _scale)) { LineJoin = LineJoin.Round };
+        using GraphicsPath innerPath = RoundedRectangle(innerRect, Math.Max(0.5f, innerRect.Height / 2f));
+        g.DrawPath(borderPen, innerPath);
+    }
+
+    private void DrawSiriOuterGlow(Graphics g, RectangleF capsuleRect, float radius, float progress, float intensity)
+    {
+        float[] widths = { 8.5f * _scale, 5.2f * _scale, 2.6f * _scale };
+        int[] alphas = { 30, 62, 118 };
+
+        RectangleF gradRect = RectangleF.Inflate(capsuleRect, 10f * _scale, 10f * _scale);
+        if (gradRect.Width < 2f || gradRect.Height < 2f) return;
+
+        float angle = -18f + progress * 320f;
+        for (int i = 0; i < widths.Length; i++)
+        {
+            int layerAlpha = ClampAlpha((int)Math.Round(alphas[i] * intensity));
+            if (layerAlpha <= 0) continue;
+
+            using LinearGradientBrush brush = CreateSiriGradient(gradRect, angle, layerAlpha);
+            using var pen = new Pen(brush, widths[i]) { LineJoin = LineJoin.Round };
+            RectangleF expand = RectangleF.Inflate(capsuleRect, widths[i] * 0.22f, widths[i] * 0.22f);
+            using GraphicsPath glowPath = RoundedRectangle(expand, radius + widths[i] * 0.22f);
+            g.DrawPath(pen, glowPath);
+        }
+    }
+
+    private void DrawSiriInnerSheen(Graphics g, RectangleF capsuleRect, GraphicsPath clipPath, float progress, float intensity)
+    {
+        if (capsuleRect.Width < 2f || capsuleRect.Height < 2f) return;
+
+        float center = Math.Clamp(0.15f + progress * 0.70f, 0.1f, 0.9f);
+        float left = Math.Max(0.0f, center - 0.28f);
+        float right = Math.Min(1.0f, center + 0.28f);
+        int peakAlpha = ClampAlpha((int)Math.Round((_theme.IsLight ? 115 : 88) * intensity));
+        int mintAlpha = ClampAlpha((int)Math.Round(55 * intensity));
+
+        using var sheen = new LinearGradientBrush(
+            new PointF(capsuleRect.Left, capsuleRect.Top),
+            new PointF(capsuleRect.Right, capsuleRect.Bottom),
+            Color.Transparent,
+            Color.Transparent);
+        sheen.InterpolationColors = new ColorBlend
+        {
+            Colors = new[]
+            {
+                Color.Transparent,
+                Color.FromArgb(mintAlpha, 0x8F, 0xE3, 0xC3),
+                Color.FromArgb(peakAlpha, 255, 255, 255),
+                Color.FromArgb(mintAlpha, 0x9D, 0x7B, 0xFF),
+                Color.Transparent
+            },
+            Positions = new[]
+            {
+                0.0f,
+                Math.Max(0.01f, left),
+                center,
+                Math.Min(0.99f, right),
+                1.0f
+            }
+        };
+
+        g.FillPath(sheen, clipPath);
+    }
+
+    private void DrawSiriBorder(Graphics g, RectangleF capsuleRect, float radius, float progress, float intensity)
+    {
+        if (capsuleRect.Width < 2f || capsuleRect.Height < 2f) return;
+
+        int alpha = ClampAlpha((int)Math.Round(235 * intensity));
+        if (alpha <= 0) return;
+
+        float angle = -18f + progress * 320f;
+        using LinearGradientBrush brush = CreateSiriGradient(capsuleRect, angle, alpha);
+        using var pen = new Pen(brush, Math.Max(1.6f, 1.75f * _scale)) { LineJoin = LineJoin.Round };
+        using GraphicsPath borderPath = RoundedRectangle(capsuleRect, radius);
+        g.DrawPath(pen, borderPath);
+    }
+
+    private static LinearGradientBrush CreateSiriGradient(RectangleF rect, float angleDeg, int alpha)
+    {
+        int a = ClampAlpha(alpha);
+        Color blue = Color.FromArgb(a, 0x29, 0x97, 0xFF);
+        Color mint = Color.FromArgb(a, 0x8F, 0xE3, 0xC3);
+        Color violet = Color.FromArgb(a, 0x9D, 0x7B, 0xFF);
+        Color glowWhite = Color.FromArgb(a, 0xF5, 0xFB, 0xFF);
+
+        var brush = new LinearGradientBrush(rect, blue, blue, angleDeg, isAngleScaleable: false);
+        brush.InterpolationColors = new ColorBlend
+        {
+            Colors = new[] { blue, mint, glowWhite, violet, blue },
+            Positions = new[] { 0.0f, 0.28f, 0.50f, 0.74f, 1.0f }
+        };
+        return brush;
+    }
+
+    private void DrawIndicatorPill(Graphics g, RectangleF capsuleRect, float pulseIntensity)
+    {
+        float presence = (float)Math.Clamp(Math.Max(_hoverProgress, pulseIntensity), 0.0, 1.0);
+        Color pillColor;
+        if (_theme.IsHighContrast)
+        {
+            pillColor = _theme.TextPrimary;
+        }
+        else
+        {
+            Color rest = _theme.IsLight
+                ? Color.FromArgb(135, 0x1D, 0x1D, 0x1F)
+                : Color.FromArgb(145, 0xF5, 0xF5, 0xF7);
+            Color active = _theme.IsLight
+                ? Color.FromArgb(220, 0x1D, 0x1D, 0x1F)
+                : Color.FromArgb(245, 255, 255, 255);
+            pillColor = BlendColor(rest, active, presence);
+        }
+
+        float baseW = Math.Min(SFloat(30f), capsuleRect.Width * 0.22f);
+        float pillW = baseW + SFloat(5f) * presence;
+        float pillH = Math.Clamp(capsuleRect.Height * 0.21f, 2.5f * _scale, 4.0f * _scale);
+
+        RectangleF pillRect = new(
+            capsuleRect.X + (capsuleRect.Width - pillW) / 2f,
+            capsuleRect.Y + (capsuleRect.Height - pillH) / 2f,
+            pillW,
+            pillH);
+
+        using GraphicsPath pillPath = RoundedRectangle(pillRect, pillH / 2f);
+        using var pillBrush = new SolidBrush(pillColor);
+        g.FillPath(pillBrush, pillPath);
     }
 
     protected override void WndProc(ref Message m)
@@ -167,7 +558,7 @@ internal sealed class EdgeTab : LayeredForm
 
         if (m.Msg == (int)Win32.WM_APP_LEAVE)
         {
-            if (Visible)
+            if (Visible && !_siriPulsing)
             {
                 SetHover(false);
                 _hideTimer.Stop();
@@ -179,8 +570,11 @@ internal sealed class EdgeTab : LayeredForm
 
         if (m.Msg == (int)Win32.WM_APP_CLICK)
         {
-            SetHover(false);
-            Clicked?.Invoke();
+            if (!_siriPulsing)
+            {
+                SetHover(false);
+                Clicked?.Invoke();
+            }
             return;
         }
 
@@ -190,7 +584,10 @@ internal sealed class EdgeTab : LayeredForm
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        if (ReactionsEnabled)
+        if (!ReactionsEnabled || _siriPulsing) return;
+
+        RectangleF localHit = RectangleF.Inflate(CapsuleRect(ClientSize), S(2), S(2));
+        if (localHit.Contains(e.Location) || e.Location.Y <= localHit.Bottom)
         {
             SetHover(false);
             Clicked?.Invoke();
@@ -209,11 +606,22 @@ internal sealed class EdgeTab : LayeredForm
 
     private void BeginFadeOut()
     {
-        if (!Visible) return;
+        if (!Visible || _siriPulsing) return;
         _hideTimer.Stop();
         _leaveTimer.Stop();
         SetHover(false);
         FadeOut(durationMs: Motion.PanelCloseMs);
+    }
+
+    private void ResetAnimationState()
+    {
+        _hideTimer.Stop();
+        _leaveTimer.Stop();
+        _hoverProgress = 0.0;
+        _hoverTarget = 0.0;
+        _hoverAnimating = false;
+        _siriPulsing = false;
+        _siriPulseProgress = 0.0;
     }
 
     private void SetHover(bool hovering)
@@ -238,39 +646,83 @@ internal sealed class EdgeTab : LayeredForm
 
     protected override bool OnAnimationFrame(double deltaMs)
     {
-        if (!_hoverAnimating) return false;
+        bool animating = false;
+        bool needsRender = false;
+        long now = Environment.TickCount64;
 
-        double t = Math.Clamp((Environment.TickCount64 - _hoverStartMs) / (double)Motion.LogoHoverMs, 0.0, 1.0);
-        double eased = Motion.EaseStandard(t);
-        _hoverProgress = _hoverFrom + (_hoverTarget - _hoverFrom) * eased;
-
-        if (Visible) RenderFrame();
-
-        if (t >= 1.0)
+        if (_hoverAnimating)
         {
-            _hoverProgress = _hoverTarget;
-            _hoverAnimating = false;
-            return false;
+            double t = Math.Clamp((now - _hoverStartMs) / (double)Motion.LogoHoverMs, 0.0, 1.0);
+            double eased = Motion.EaseStandard(t);
+            _hoverProgress = _hoverFrom + (_hoverTarget - _hoverFrom) * eased;
+            needsRender = true;
+
+            if (t >= 1.0)
+            {
+                _hoverProgress = _hoverTarget;
+                _hoverAnimating = false;
+            }
+            else
+            {
+                animating = true;
+            }
         }
 
-        return true;
-    }
-
-    private void DrawMark(Graphics g, Size size)
-    {
-        Color markColor = _theme.IsHighContrast
-            ? _theme.TextPrimary
-            : BlendColor(_theme.TextSecondary, _theme.TextPrimary, (float)_hoverProgress);
-
-        using Pen mark = new(markColor, Math.Max(1.25f, size.Height / 12f))
+        if (_siriPulsing)
         {
-            StartCap = LineCap.Round,
-            EndCap = LineCap.Round
-        };
-        float cy = size.Height / 2f;
-        float half = Math.Min(14f, size.Width / 5f);
-        g.DrawLine(mark, size.Width / 2f - half, cy, size.Width / 2f + half, cy);
+            double rawT = Math.Clamp((now - _siriPulseStartMs) / (double)Motion.SiriPulseMs, 0.0, 1.0);
+            _siriPulseProgress = Motion.EaseStandard(rawT);
+            needsRender = true;
+
+            if (rawT > 0.65)
+            {
+                double fadeT = Math.Clamp((rawT - 0.65) / 0.35, 0.0, 1.0);
+                SetFrameAlpha(1.0 - Motion.EaseStandard(fadeT));
+            }
+            else
+            {
+                SetFrameAlpha(1.0);
+            }
+
+            if (rawT >= 1.0)
+            {
+                _siriPulsing = false;
+                _siriPulseProgress = 0.0;
+                HideNow();
+                return false;
+            }
+
+            animating = true;
+        }
+
+        if (needsRender && Visible) RenderFrame();
+        return animating;
     }
+
+    private void UpdateWindowSize()
+    {
+        int totalW = _capsuleWidth + S(PadXDip) * 2;
+        int totalH = _capsuleHeight + S(PadTopDip) + S(PadBottomDip);
+        if (Width != totalW || Height != totalH)
+        {
+            Width = totalW;
+            Height = totalH;
+            ReleaseBuffer();
+        }
+    }
+
+    private RectangleF CapsuleRect(Size size)
+    {
+        float padX = S(PadXDip);
+        float padTop = S(PadTopDip);
+        float padBottom = S(PadBottomDip);
+        float w = Math.Max(8f, size.Width - padX * 2f);
+        float h = Math.Max(6f, size.Height - padTop - padBottom);
+        return new RectangleF(padX, padTop, w, h);
+    }
+
+    private int S(int dip) => (int)Math.Round(dip * _scale);
+    private float SFloat(float dip) => dip * _scale;
 
     private static Color BlendColor(Color a, Color b, float t)
     {

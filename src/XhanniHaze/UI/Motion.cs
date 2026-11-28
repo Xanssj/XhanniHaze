@@ -13,6 +13,7 @@ internal static class Motion
     public const int LogoHoverMs = 150;
     public const int SearchExpandMs = 250;
     public const int IconHoverMs = 120;
+    public const int SiriPulseMs = 250;
 
     /// <summary>Evalúa la curva estándar cubic-bezier(0.25, 0.1, 0.25, 1.0) para t en [0, 1].</summary>
     internal static double EaseStandard(double t) => CubicBezier(0.25, 0.1, 0.25, 1.0, t);

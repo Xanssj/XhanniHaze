@@ -669,6 +669,7 @@ internal sealed class MenuPanel : LayeredForm
         _searchOpen = true;
         _caretVisible = true;
         _caretTimer.Start();
+        StartLogoHover(0.0);
         StartSearchExpand(1.0);
         Redraw();
     }
@@ -1195,7 +1196,7 @@ internal sealed class MenuPanel : LayeredForm
         Rectangle toggleRect = new(toggleX, controlY, m.Control, m.Control);
         Rectangle closeRect = new(closeX, controlY, m.Control, m.Control);
 
-        // Pedido del dueño: solo la lupa; al presionarla se expande el campo de búsqueda (250 ms).
+        // Logo de Xhanni Studios en reposo -> crossfade a lupa en hover -> píldora de búsqueda al abrir (250 ms).
         int maxSearchW = Math.Max(m.Control, toggleX - m.Gap * 2 - leftX);
         if (_searchExpandProgress > 0.01)
         {
@@ -1204,9 +1205,8 @@ internal sealed class MenuPanel : LayeredForm
         }
         else
         {
-            Rectangle lupa = new(leftX, controlY, m.Control, m.Control);
-            DrawHeaderButtonBackground(g, lupa, _hover == HoverLogo, _pressed == HoverLogo, panelAlpha);
-            DrawSearchGlyph(g, lupa, ApplyAlpha(_hover == HoverLogo ? _theme.TextPrimary : _theme.TextSecondary, panelAlpha));
+            Rectangle logoRect = new(leftX, controlY, m.Control, m.Control);
+            DrawLogoButton(g, logoRect, panelAlpha);
         }
 
         // Botón ojo (ocultar/mostrar iconos)
@@ -1237,6 +1237,73 @@ internal sealed class MenuPanel : LayeredForm
         }
     }
 
+
+    private void DrawLogoButton(Graphics g, Rectangle bounds, double panelAlpha)
+    {
+        if (_logoHoverProgress > 0.01 || _hover == HoverLogo || _pressed == HoverLogo)
+        {
+            double boost = _pressed == HoverLogo ? 1.5 : 1.0;
+            double bgAlpha = Math.Max(_logoHoverProgress, (_hover == HoverLogo || _pressed == HoverLogo) ? 1.0 : 0.0) * panelAlpha * boost;
+            using var hoverPath = RoundedRectangle(bounds, S(ThemePalette.ControlRadiusDip));
+            using var hoverBrush = new SolidBrush(ApplyAlpha(_theme.HoverFill, bgAlpha));
+            g.FillPath(hoverBrush, hoverPath);
+        }
+
+        // Logo vectorial de Xhanni Studios (~20 px) con crossfade suave a lupa (150 ms)
+        double logoAlpha = (1.0 - _logoHoverProgress) * panelAlpha;
+        if (logoAlpha > 0.01)
+        {
+            int logoPx = S(20);
+            RectangleF dst = new(
+                bounds.X + (bounds.Width - logoPx) / 2f,
+                bounds.Y + (bounds.Height - logoPx) / 2f,
+                logoPx,
+                logoPx);
+            DrawBrandLogo(g, dst, (float)logoAlpha);
+        }
+
+        double magnifierAlpha = _logoHoverProgress * panelAlpha;
+        if (magnifierAlpha > 0.01)
+        {
+            DrawSearchGlyph(g, bounds, ApplyAlpha(_theme.TextPrimary, magnifierAlpha));
+        }
+    }
+
+    private void DrawBrandLogo(Graphics g, RectangleF dst, float alpha)
+    {
+        // Marca de Xhanni Studios (Marca/svg/logo-servidor.svg) dibujada en vector y sin fondo cuadrado,
+        // nítida a cualquier DPI y adaptada al modo claro, oscuro y alto contraste.
+        // Coordenadas del SVG recortadas a la caja 80..432 (352 unidades).
+        float k = dst.Width / 352f;
+        PointF P(float x, float y) => new(dst.X + (x - 80f) * k, dst.Y + (y - 80f) * k);
+
+        Color mint = _theme.IsHighContrast
+            ? _theme.Accent
+            : _theme.IsLight
+                ? Color.FromArgb(0x1F, 0x9D, 0x74)
+                : Color.FromArgb(0x8F, 0xE3, 0xC3);
+
+        Color ringBase = _theme.IsHighContrast
+            ? _theme.TextPrimary
+            : Color.FromArgb(_theme.IsLight ? 150 : 140, mint);
+
+        float r = 165f * k;
+        PointF c = P(256f, 256f);
+        using (var ring = new Pen(ApplyAlpha(ringBase, alpha), Math.Max(1f, Math.Max(1.05f * _scale, 5.61f * k))))
+            g.DrawEllipse(ring, c.X - r, c.Y - r, r * 2f, r * 2f);
+
+        using (var xPen = new Pen(ApplyAlpha(_theme.TextPrimary, alpha), Math.Max(1.8f * _scale, 46.2f * k))
+               { StartCap = LineCap.Round, EndCap = LineCap.Round })
+        {
+            g.DrawLine(xPen, P(183.4f, 183.4f), P(328.6f, 328.6f));
+            g.DrawLine(xPen, P(328.6f, 183.4f), P(183.4f, 328.6f));
+        }
+
+        float dr = Math.Max(1.5f * _scale, 24.75f * k);
+        PointF d = P(372.6726f, 139.3274f);
+        using (var dot = new SolidBrush(ApplyAlpha(mint, alpha)))
+            g.FillEllipse(dot, d.X - dr, d.Y - dr, dr * 2f, dr * 2f);
+    }
 
     private void DrawSearchBox(Graphics g, Rectangle bounds, double panelAlpha)
     {

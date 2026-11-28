@@ -47,7 +47,7 @@ internal sealed class AppContext : ApplicationContext
 
         _watch.Tick += (_, _) => EvaluateFullscreen();
 
-        _tab.Clicked += ToggleMenu;
+        _tab.Clicked += OnTabClicked;
         _tab.VisibleChanged += OnWindowGeometryChanged;
         _tab.LocationChanged += OnWindowGeometryChanged;
         _tab.SizeChanged += OnWindowGeometryChanged;
@@ -135,7 +135,7 @@ internal sealed class AppContext : ApplicationContext
             _mouse.Uninstall();          // deja de escuchar la posición del cursor
             CloseMenu(immediate: true);
             _tab.HideTab(immediate: true);
-            _tab.ReleaseBuffer();        // libera los bitmaps
+            _tab.ReleaseResources();     // detiene animaciones y libera bitmaps
             _menu.ReleaseResources();    // libera bitmaps e iconos cacheados
             _tray.SetSuspended(true);
         }
@@ -167,7 +167,7 @@ internal sealed class AppContext : ApplicationContext
         _mouse.Configure(Math.Max(1, S(settings.EdgeHeightPx)), Math.Max(80, S(settings.EdgeZoneWidthPx)));
 
         _tab.Configure(S(settings.TabWidthPx), S(settings.TabHeightPx),
-            settings.TabOpacity, settings.HideTabAfterMs);
+            settings.TabOpacity, settings.HideTabAfterMs, _scale);
         _menu.Configure(_config.Current, _scale, settings.PanelOpacity);
         _mouse.RefreshTargets();
 
@@ -218,18 +218,32 @@ internal sealed class AppContext : ApplicationContext
         }
     }
 
-    private void ToggleMenu()
+    private void OnTabClicked() => ToggleMenu(fromTab: true);
+
+    private void ToggleMenu() => ToggleMenu(fromTab: false);
+
+    private void ToggleMenu(bool fromTab)
     {
         if (_suspended) return;
-        if (_tab.Visible) _tab.HideTab();   // transición suave burbuja -> menú
         if (_menu.Visible)
         {
+            if (_tab.Visible) _tab.HideTab();
             CloseMenu();
             return;
         }
 
         Point cursor = Cursor.Position;
-        _menu.Open(cursor, MonitorHelper.ForPoint(cursor), _tab.Height);
+        RECT monitor = MonitorHelper.ForPoint(cursor);
+        if (fromTab && _tab.Visible)
+        {
+            _tab.TriggerSiriPulseAndHide();
+            _menu.Open(new Point(cursor.X, monitor.Top), monitor, _tab.CapsuleBottomOffset);
+        }
+        else
+        {
+            if (_tab.Visible) _tab.HideTab();
+            _menu.Open(cursor, monitor, _tab.CapsuleHeight);
+        }
     }
 
     private void CloseMenu() => CloseMenu(immediate: false);
@@ -309,7 +323,7 @@ internal sealed class AppContext : ApplicationContext
     private MouseEdgeHook.WindowTarget[] GetWindowTargets()
     {
         var targets = new List<MouseEdgeHook.WindowTarget>(2);
-        if (_tab.Visible) targets.Add(new MouseEdgeHook.WindowTarget(_tab.Handle, _tab.Bounds, false));
+        if (_tab.Visible) targets.Add(new MouseEdgeHook.WindowTarget(_tab.Handle, _tab.HitBounds, false));
         if (_menu.Visible) targets.Add(new MouseEdgeHook.WindowTarget(_menu.Handle, _menu.Bounds, true));
         return targets.ToArray();
     }

@@ -21,6 +21,7 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
 | :--- | :--- | :--- | :--- |
 | APR-001 | aprobado | Primer commit local en `main` (base del repo Xhanni Haze, `ORD-001`, sin remoto ni push). | Aprobado *(Claude, 2026-11-27)*. En mi corrida: build Release **0 errores y 0 advertencias**, `dotnet test` **44/44**. Revisé `Launcher` (sin `cmd /c`; `.ps1` con `ArgumentList`; el resto con ShellExecute), `ConfigService` (handle creado en el constructor), `StartupService` (limpia las entradas `CleanDesk`) y que no haya red, `runas` ni `bin/` ni `obj/` en el commit (34 archivos). Commit con el mensaje propuesto, **sin remoto y sin push**. La prueba manual en el escritorio la hace el dueño. |
 | APR-005 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-005` (Ventana de Ajustes estilo Apple, menú de bandeja simplificado y pulido del panel con nombres de 2 líneas). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-005 (sin push) y cierra ORD-005 como hecha."* |
+| APR-006 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-006` (Logo vectorial Xhanni Studios → lupa en panel + burbuja superior Liquid Glass con pulso Siri). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-006 (sin push) y cierra ORD-006 como hecha."* |
 
 ### APR-001 — detalle
 
@@ -72,3 +73,24 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
   - `dotnet test XhanniHaze.sln -c Release --no-build`: **90/90 PASS** (`0` fallos).
   - Capturas generadas y verificadas en `docs/reportes/assets/ord005-*.png` (ignoradas por `.gitignore`).
 - **Riesgos:** Bajo. Todos los cambios en Ajustes se guardan con `ConfigService.Save()` y se aplican al instante; si un atajo está ocupado se mantiene el anterior y se avisa en la misma fila.
+
+### APR-006 — detalle
+
+- **Qué:** `git commit` local en `main` (sin push).
+  - Mensaje propuesto: `feat(ui): restore Xhanni Studios vector logo and add Liquid Glass bubble with Siri pulse (ORD-006)`
+- **Archivos (`git status --short`):**
+  - `M .agents/company/APROBACIONES.md`
+  - `M .agents/company/ORDENES.md`
+  - `M src/XhanniHaze/AppContext.cs`
+  - `M src/XhanniHaze/UI/EdgeTab.cs`
+  - `M src/XhanniHaze/UI/MenuPanel.cs`
+  - `M src/XhanniHaze/UI/Motion.cs`
+  - `A docs/reportes/ORD-006.md`
+  - `A tests/XhanniHaze.Tests/EdgeTabAndLogoTests.cs`
+- **Por qué:** `ORD-006` — Restaurar el logo vectorial de Xhanni Studios en reposo con transición a lupa en hover en `MenuPanel.cs`, y rediseñar la burbuja superior `EdgeTab.cs` en material Liquid Glass con pulso iridiscente estilo Siri al presionar.
+- **Verificación:**
+  - `dotnet build XhanniHaze.sln -c Release -warnaserror`: **0 errores, 0 advertencias**.
+  - `dotnet test XhanniHaze.sln -c Release --no-build`: **109/109 PASS** (`0` fallos, +19 pruebas nuevas en `EdgeTabAndLogoTests.cs`).
+  - Auditoría de seguridad y rendimiento (`qa`): 6/6 invariantes de `AGENTS.md` cumplidos (0 timers y 0 % CPU al ocultar/suspender; respeta `SPI_GETCLIENTAREAANIMATION` y Alto Contraste).
+  - Capturas generadas y revisadas visualmente en `docs/reportes/assets/ord006-*.png` (ignoradas por `.gitignore`).
+- **Riesgos:** Bajo. El pulso Siri dura 250 ms usando el timer único compartido de `LayeredForm`, no bloquea la apertura del panel y se desactiva automáticamente si Windows tiene apagadas las animaciones o activado el Alto Contraste.
