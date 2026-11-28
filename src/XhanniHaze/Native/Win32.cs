@@ -85,6 +85,12 @@ internal static class Win32
     public const uint WM_APP_MENU_MOVE = WM_APP + 5;
     public const uint WM_APP_DISMISS = WM_APP + 6;
     public const uint WM_APP_MENU_SCROLL = WM_APP + 7;
+    public const uint WM_APP_MENU_LEAVE = WM_APP + 8;
+    public const uint WM_APP_MENU_DOWN = WM_APP + 9;
+    public const uint WM_APP_MENU_UP = WM_APP + 10;
+
+    // Preferencias del sistema
+    public const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
 
     // Mensajes Windows
     public const int WM_MOUSEMOVE = 0x0200;
@@ -177,6 +183,10 @@ internal static class Win32
 
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, out bool pvParam, uint fWinIni);
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute,

@@ -27,6 +27,9 @@ internal sealed class MouseEdgeHook : IDisposable
     private LowLevelMouseProc? _proc;
     private IntPtr _hook;
     private bool _tabActive;
+    private bool _menuHovering;
+    private IntPtr _menuHoverHandle;
+    private IntPtr _pressedMenuHandle;
     private int _lastX = int.MinValue;
     private bool _swallowUp;
     private bool _disposed;
@@ -137,6 +140,9 @@ internal sealed class MouseEdgeHook : IDisposable
         _hook = IntPtr.Zero;
         _proc = null;
         _tabActive = false;
+        _menuHovering = false;
+        _menuHoverHandle = IntPtr.Zero;
+        _pressedMenuHandle = IntPtr.Zero;
         _lastX = int.MinValue;
         _swallowUp = false;
     }
@@ -197,13 +203,26 @@ internal sealed class MouseEdgeHook : IDisposable
             }
             _tabActive = active;
 
-            // Hover del menú (las ventanas layered no reciben WM_MOUSEMOVE).
+            // Hover del menú (las ventanas layered pueden no recibir WM_MOUSEMOVE en algunas sesiones).
+            bool overMenu = false;
+            IntPtr menuHandle = IntPtr.Zero;
             for (int i = 0; i < targets.Length; i++)
             {
                 if (targets[i].Menu && targets[i].Bounds.Contains(point))
-                    Win32.PostMessage(targets[i].Handle, Win32.WM_APP_MENU_MOVE,
+                {
+                    overMenu = true;
+                    menuHandle = targets[i].Handle;
+                    Win32.PostMessage(menuHandle, Win32.WM_APP_MENU_MOVE,
                         new IntPtr(point.X), new IntPtr(point.Y));
+                    break;
+                }
             }
+            if (!overMenu && _menuHovering && _menuHoverHandle != IntPtr.Zero)
+            {
+                Win32.PostMessage(_menuHoverHandle, Win32.WM_APP_MENU_LEAVE, IntPtr.Zero, IntPtr.Zero);
+            }
+            _menuHovering = overMenu;
+            _menuHoverHandle = overMenu ? menuHandle : IntPtr.Zero;
         }
         else if (message == WM_MOUSEWHEEL)
         {
@@ -222,8 +241,18 @@ internal sealed class MouseEdgeHook : IDisposable
             {
                 if (!targets[i].Bounds.Contains(point)) continue;
 
-                Win32.PostMessage(targets[i].Handle, Win32.WM_APP_CLICK,
-                    new IntPtr(point.X), new IntPtr(point.Y));
+                if (targets[i].Menu)
+                {
+                    _pressedMenuHandle = targets[i].Handle;
+                    Win32.PostMessage(targets[i].Handle, Win32.WM_APP_MENU_DOWN,
+                        new IntPtr(point.X), new IntPtr(point.Y));
+                }
+                else
+                {
+                    _pressedMenuHandle = IntPtr.Zero;
+                    Win32.PostMessage(targets[i].Handle, Win32.WM_APP_CLICK,
+                        new IntPtr(point.X), new IntPtr(point.Y));
+                }
                 _swallowUp = true;
                 return new IntPtr(1); // el clic no llega a la aplicación de debajo
             }
@@ -239,6 +268,13 @@ internal sealed class MouseEdgeHook : IDisposable
         else if (message == WM_LBUTTONUP && _swallowUp)
         {
             _swallowUp = false;
+            if (_pressedMenuHandle != IntPtr.Zero)
+            {
+                IntPtr handle = _pressedMenuHandle;
+                _pressedMenuHandle = IntPtr.Zero;
+                Win32.PostMessage(handle, Win32.WM_APP_MENU_UP,
+                    new IntPtr(point.X), new IntPtr(point.Y));
+            }
             return new IntPtr(1);
         }
 

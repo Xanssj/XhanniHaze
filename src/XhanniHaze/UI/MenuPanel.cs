@@ -1,22 +1,35 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Reflection;
 using System.Windows.Forms;
 using XhanniHaze.Model;
 using XhanniHaze.Native;
 using XhanniHaze.Services;
+using Timer = System.Windows.Forms.Timer;
 
 namespace XhanniHaze.UI;
 
+internal readonly record struct AccessibleElement(string Name, string Role, Rectangle Bounds);
+
 /// <summary>
-/// Panel minimalista: una única cuadrícula de iconos del escritorio con dos acciones en la cabecera.
+/// Panel principal de Xhanni Haze: cabecera de 44 px con logo/búsqueda y acciones rápidas,
+/// y cuadrícula de iconos del escritorio con navegación por teclado y animaciones fluidas.
 /// </summary>
 internal sealed class MenuPanel : LayeredForm
 {
-    private enum RegionKind { ToggleDesktop, Exit, Item }
+    private enum RegionKind { LogoSearch, SearchField, ToggleDesktop, Close, Item }
+    private enum PanelTransition { None, Opening, Closing }
 
-    private const int HoverToggle = -2;
-    private const int HoverExit = -3;
+    private const int HoverLogo = -2;
+    private const int HoverToggle = -3;
+    private const int HoverClose = -4;
+    private const int HoverSearch = -5;
     private const int HoverItemBase = 100;
+
+    private const int ShadowPadX = 16;
+    private const int ShadowPadTop = 12;
+    private const int ShadowPadBottom = 24;
 
     private sealed class HotRegion
     {
@@ -25,61 +38,95 @@ internal sealed class MenuPanel : LayeredForm
         public int Index;
     }
 
-    /// <summary>Métricas únicas para dimensionar la ventana y colocar la cuadrícula.</summary>
     private readonly struct PanelLayout
     {
         public readonly int Pad;
         public readonly int HeaderH;
         public readonly int GridTop;
         public readonly int Gap;
-        public readonly int Cell;
+        public readonly int CellW;
+        public readonly int CellH;
+        public readonly int IconSize;
         public readonly int Control;
         public readonly int BottomPad;
         public readonly int ScrollReserve;
 
-        public PanelLayout(int pad, int headerH, int gridTop, int gap, int cell,
-            int control, int bottomPad, int scrollReserve)
+        public PanelLayout(int pad, int headerH, int gridTop, int gap, int cellW, int cellH,
+            int iconSize, int control, int bottomPad, int scrollReserve)
         {
             Pad = pad;
             HeaderH = headerH;
             GridTop = gridTop;
             Gap = gap;
-            Cell = cell;
+            CellW = cellW;
+            CellH = cellH;
+            IconSize = iconSize;
             Control = control;
             BottomPad = bottomPad;
             ScrollReserve = scrollReserve;
         }
 
         public int GridWidth(int columns)
-            => columns <= 0 ? 0 : columns * Cell + (columns - 1) * Gap;
+            => columns <= 0 ? 0 : columns * CellW + (columns - 1) * Gap;
 
         public int GridHeight(int rows)
-            => rows <= 0 ? 0 : rows * Cell + (rows - 1) * Gap;
+            => rows <= 0 ? 0 : rows * CellH + (rows - 1) * Gap;
 
         public int ColumnsFor(int usableWidth)
-            => Math.Max(1, (Math.Max(Cell, usableWidth) + Gap) / (Cell + Gap));
+            => Math.Max(1, (Math.Max(CellW, usableWidth) + Gap) / (CellW + Gap));
 
         public int RowsFor(int count, int columns)
             => count <= 0 ? 0 : (int)Math.Ceiling(count / (double)Math.Max(1, columns));
 
-        public int VisibleRowsFor(int height)
-            => Math.Max(1, (Math.Max(0, height - BottomPad - GridTop) + Gap) / (Cell + Gap));
+        public int VisibleRowsFor(int panelHeight)
+            => Math.Max(1, (Math.Max(0, panelHeight - BottomPad - GridTop) + Gap) / (CellH + Gap));
     }
 
+    private readonly List<MenuItemModel> _allItems = new();
     private readonly List<MenuItemModel> _items = new();
     private readonly List<HotRegion> _regions = new();
     private readonly ShellIcons _icons = new();
+    private readonly ToolTip _toolTip = new() { InitialDelay = 350, ReshowDelay = 120, ShowAlways = true };
+    private readonly Timer _caretTimer = new() { Interval = 530 };
+    private readonly Dictionary<int, double> _itemHoverProgress = new();
+
 
     private AppConfig _config = ConfigDefaults.Create();
+    private ThemePalette _theme = ThemeService.ReadFromSystem();
     private float _scale = 1f;
-    private float _opacity = 0.96f;
     private int _hover = -1;
+    private int _pressed = -1;
+    private int _focusedIndex = -1;
+    private string _activeTooltip = string.Empty;
+
+    private bool _searchOpen;
+    private string _searchQuery = string.Empty;
+    private bool _caretVisible = true;
+
+    // Animaciones (todas usan Motion.EaseStandard)
+    private PanelTransition _transition = PanelTransition.None;
+    private long _transitionStartMs;
+    private double _panelProgress = 1.0;
+
+    private double _logoHoverProgress;
+    private double _logoHoverFrom;
+    private double _logoHoverTarget;
+    private long _logoHoverStartMs;
+    private bool _logoHoverAnimating;
+
+    private double _searchExpandProgress;
+    private double _searchExpandFrom;
+    private double _searchExpandTarget;
+    private long _searchExpandStartMs;
+    private bool _searchExpandAnimating;
 
     private int _scrollRows;
     private int _maxScrollRows;
     private int _columns = 1;
     private int _rows;
     private int _visibleRows = 1;
+    private int _panelWidth = 520;
+    private int _panelHeight = 420;
     private int _gridLeft;
     private int _gridTop;
     private int _gridWidth;
@@ -87,20 +134,36 @@ internal sealed class MenuPanel : LayeredForm
 
     public event Action<MenuItemModel>? ItemActivated;
     public event Action<string>? CommandRequested;
-    /// <summary>Clic fuera del panel: el orquestador cierra el menú y libera Esc.</summary>
+    /// <summary>Cierre del panel (clic fuera, Esc o botón Cerrar).</summary>
     public event Action? Dismissed;
+
+    protected override bool ActivateOnShow => true;
 
     public MenuPanel()
     {
-        Width = 520;
-        Height = 420;
+        AccessibleName = "Panel de Xhanni Haze";
+        AccessibleRole = AccessibleRole.Dialog;
+        KeyPreview = true;
+        Width = 560;
+        Height = 460;
+        AnimationsEnabled = _theme.AnimationsEnabled;
+
+
+        _caretTimer.Tick += OnCaretTick;
+    }
+
+    public void ApplyTheme(ThemePalette theme)
+    {
+        _theme = theme;
+        AnimationsEnabled = theme.AnimationsEnabled;
+        if (Visible) Redraw();
     }
 
     public void Configure(AppConfig config, float scale, double opacity)
     {
         _config = config;
         _scale = Math.Clamp(scale, 0.75f, 3f);
-        _opacity = (float)Math.Clamp(opacity, 0.35, 1.0);
+        _ = opacity; // La opacidad del material sigue el estándar 72 % de ThemeTokens.
 
         _icons.Clear();
         ScanItems();
@@ -110,39 +173,276 @@ internal sealed class MenuPanel : LayeredForm
 
     public void Open(Point anchor, RECT monitor, int tabHeight)
     {
+        ResetInteractiveState();
         ScanItems();
         ResizeForContent();
 
-        int x = Math.Clamp(anchor.X - Width / 3, monitor.Left + S(8),
-            Math.Max(monitor.Left + S(8), monitor.Right - Width - S(8)));
+        int padX = S(ShadowPadX);
+        int padTop = S(ShadowPadTop);
+        int x = Math.Clamp(anchor.X - _panelWidth / 3, monitor.Left + S(8),
+            Math.Max(monitor.Left + S(8), monitor.Right - _panelWidth - S(8)));
         int y = anchor.Y + tabHeight + S(6);
-        if (y + Height > monitor.Bottom - S(8))
-            y = Math.Max(monitor.Top + S(8), monitor.Bottom - Height - S(8));
+        if (y + _panelHeight > monitor.Bottom - S(8))
+            y = Math.Max(monitor.Top + S(8), monitor.Bottom - _panelHeight - S(8));
 
-        SetBoundsNoActivate(x, y, Width, Height);
-        CaptureBackdrop(Bounds);
-        RenderFrame();
-        ShowWithFade();
+        int winX = x - padX;
+        int winY = y - padTop;
+        SetBounds(winX, winY, Width, Height);
+        Win32.SetWindowPos(Handle, Win32.HWND_TOPMOST, 0, 0, 0, 0,
+            Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+
+        if (_theme.UseBlur) CaptureBackdrop(Bounds);
+
+        if (AnimationsEnabled)
+        {
+            _transition = PanelTransition.Opening;
+            _transitionStartMs = Environment.TickCount64;
+            _panelProgress = 0.0;
+            SetFrameAlpha(1.0);
+            RenderFrame();
+            Show();
+            Activate();
+            Present();
+            RequestAnimation();
+        }
+        else
+        {
+            _transition = PanelTransition.None;
+            _panelProgress = 1.0;
+            SetFrameAlpha(1.0);
+            RenderFrame();
+            Show();
+            Activate();
+            Present();
+        }
+
         Services.DebugLog.Write($"Menu.Open elementos={_items.Count} columnas={_columns} filas={_rows} scrollMax={_maxScrollRows}");
     }
 
-    public void HideMenu()
+    public void HideMenu(bool immediate = false)
     {
+        _caretTimer.Stop();
+        HideTooltip();
         _hover = -1;
-        Hide();
+        _pressed = -1;
+        _focusedIndex = -1;
+
+        if (!Visible)
+        {
+            _transition = PanelTransition.None;
+            return;
+        }
+
+        if (immediate || !AnimationsEnabled)
+        {
+            _transition = PanelTransition.None;
+            _panelProgress = 0.0;
+            HideNow();
+            return;
+        }
+
+        if (_transition == PanelTransition.Closing) return;
+
+        _transition = PanelTransition.Closing;
+        _transitionStartMs = Environment.TickCount64;
+        RequestAnimation();
     }
 
     /// <summary>Libera bitmaps e iconos mientras la app está suspendida.</summary>
     public void ReleaseResources()
     {
+        _caretTimer.Stop();
         _icons.Clear();
         ReleaseBuffer();
     }
 
+    /// <summary>Devuelve los elementos interactivos accesibles actuales del panel.</summary>
+    internal IReadOnlyList<AccessibleElement> GetAccessibleElements()
+    {
+        RecomputeLayout(new Size(Width, Height), PanelRect(new Size(Width, Height)));
+        var list = new List<AccessibleElement>(_regions.Count);
+        foreach (HotRegion region in _regions)
+        {
+            switch (region.Kind)
+            {
+                case RegionKind.LogoSearch:
+                    list.Add(new AccessibleElement("Buscar (Ctrl+F)", "button", region.Bounds));
+                    break;
+                case RegionKind.SearchField:
+                    list.Add(new AccessibleElement("Buscar en el escritorio", "textbox", region.Bounds));
+                    break;
+                case RegionKind.ToggleDesktop:
+                    list.Add(new AccessibleElement(DesktopToggleTooltip(), "button", region.Bounds));
+                    break;
+                case RegionKind.Close:
+                    list.Add(new AccessibleElement("Cerrar", "button", region.Bounds));
+                    break;
+                case RegionKind.Item:
+                    if (region.Index >= 0 && region.Index < _items.Count)
+                        list.Add(new AccessibleElement(_items[region.Index].Name, "listitem", region.Bounds));
+                    break;
+            }
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Renderiza de forma determinista el panel en un Bitmap (sin premultiplicar)
+    /// para pruebas visuales e informes de calidad.
+    /// </summary>
+    internal Bitmap RenderPreview(
+        ThemePalette theme,
+        IReadOnlyList<MenuItemModel> items,
+        bool hoverLogo = false,
+        bool searchOpen = false,
+        string searchQuery = "",
+        int focusedIndex = -1,
+        int hoverIndex = -1)
+    {
+        ThemePalette prevTheme = _theme;
+        var prevAll = new List<MenuItemModel>(_allItems);
+        var prevItems = new List<MenuItemModel>(_items);
+        bool prevSearchOpen = _searchOpen;
+        string prevQuery = _searchQuery;
+        int prevHover = _hover;
+        int prevFocused = _focusedIndex;
+        int prevPressed = _pressed;
+        double prevPanelProgress = _panelProgress;
+        double prevLogoHover = _logoHoverProgress;
+        double prevSearchExpand = _searchExpandProgress;
+        PanelTransition prevTransition = _transition;
+        int prevScroll = _scrollRows;
+        var prevHoverMap = new Dictionary<int, double>(_itemHoverProgress);
+
+        try
+        {
+            _theme = theme;
+            _allItems.Clear();
+            _allItems.AddRange(items);
+            _searchOpen = searchOpen;
+            _searchQuery = searchQuery ?? string.Empty;
+            ApplyFilter();
+
+            _transition = PanelTransition.None;
+            _panelProgress = 1.0;
+            _logoHoverProgress = hoverLogo ? 1.0 : 0.0;
+            _searchExpandProgress = searchOpen ? 1.0 : 0.0;
+            _pressed = -1;
+            _focusedIndex = focusedIndex;
+            _scrollRows = 0;
+            _itemHoverProgress.Clear();
+            if (hoverLogo)
+            {
+                _hover = HoverLogo;
+            }
+            else if (hoverIndex >= 0 && hoverIndex < _items.Count)
+            {
+                _hover = HoverItemBase + hoverIndex;
+                _itemHoverProgress[hoverIndex] = 1.0;
+            }
+            else
+            {
+                _hover = -1;
+            }
+
+            ResizeForContent();
+            var bmp = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                ConfigureGraphics(g);
+                g.Clear(Color.Transparent);
+                DrawCore(g, new Size(Width, Height), allowBackdrop: false, previewMode: true);
+            }
+            return bmp;
+        }
+        finally
+        {
+            _theme = prevTheme;
+            _allItems.Clear();
+            _allItems.AddRange(prevAll);
+            _items.Clear();
+            _items.AddRange(prevItems);
+            _searchOpen = prevSearchOpen;
+            _searchQuery = prevQuery;
+            _hover = prevHover;
+            _focusedIndex = prevFocused;
+            _pressed = prevPressed;
+            _panelProgress = prevPanelProgress;
+            _logoHoverProgress = prevLogoHover;
+            _searchExpandProgress = prevSearchExpand;
+            _transition = prevTransition;
+            _scrollRows = prevScroll;
+            _itemHoverProgress.Clear();
+            foreach (var kv in prevHoverMap) _itemHoverProgress[kv.Key] = kv.Value;
+        }
+    }
+
     protected override void Dispose(bool disposing)
     {
-        if (disposing) _icons.Dispose();
+        if (disposing)
+        {
+            _caretTimer.Dispose();
+            _toolTip.Dispose();
+            _icons.Dispose();
+        }
         base.Dispose(disposing);
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (Visible && _transition != PanelTransition.Closing)
+            Dismissed?.Invoke();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == (Keys.Control | Keys.F))
+        {
+            OpenSearch();
+            return true;
+        }
+
+        if (keyData == Keys.Escape)
+        {
+            HandleEscape();
+            return true;
+        }
+
+        if (keyData == Keys.Enter)
+        {
+            ActivateFocusedOrFirst();
+            return true;
+        }
+
+        if (keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down)
+        {
+            MoveFocus(keyData);
+            return true;
+        }
+
+        if (keyData == Keys.Back && _searchOpen)
+        {
+            if (_searchQuery.Length > 0)
+            {
+                _searchQuery = _searchQuery[..^1];
+                OnSearchQueryChanged();
+            }
+            return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void OnKeyPress(KeyPressEventArgs e)
+    {
+        base.OnKeyPress(e);
+        if (char.IsControl(e.KeyChar)) return;
+
+        if (!_searchOpen) OpenSearch();
+        _searchQuery += e.KeyChar;
+        OnSearchQueryChanged();
+        e.Handled = true;
     }
 
     protected override void WndProc(ref Message m)
@@ -157,6 +457,24 @@ internal sealed class MenuPanel : LayeredForm
         if (m.Msg == (int)Win32.WM_APP_MENU_MOVE)
         {
             SetHover(ClientPoint(m));
+            return;
+        }
+
+        if (m.Msg == (int)Win32.WM_APP_MENU_LEAVE)
+        {
+            ClearHover();
+            return;
+        }
+
+        if (m.Msg == (int)Win32.WM_APP_MENU_DOWN)
+        {
+            HandlePointerDown(ClientPoint(m));
+            return;
+        }
+
+        if (m.Msg == (int)Win32.WM_APP_MENU_UP)
+        {
+            HandlePointerUp(ClientPoint(m));
             return;
         }
 
@@ -190,16 +508,253 @@ internal sealed class MenuPanel : LayeredForm
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hover == -1) return;
-        _hover = -1;
-        Cursor = Cursors.Default;
-        Redraw();
+        ClearHover();
     }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        HandleClick(e.Location);
+        if (e.Button == MouseButtons.Left) HandlePointerDown(e.Location);
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Left) HandlePointerUp(e.Location);
+    }
+
+    protected override bool OnAnimationFrame(double deltaMs)
+    {
+        long now = Environment.TickCount64;
+        bool animating = false;
+
+        if (_transition == PanelTransition.Opening)
+        {
+            double t = Math.Clamp((now - _transitionStartMs) / (double)Motion.PanelOpenMs, 0.0, 1.0);
+            _panelProgress = Motion.EaseStandard(t);
+
+            int maxStaggerWindow = _items.Count > 1
+                ? (int)Motion.StaggerDelayMs(_items.Count - 1) + 120
+                : 0;
+            int totalOpenMs = Math.Max(Motion.PanelOpenMs, maxStaggerWindow);
+            if (now - _transitionStartMs < totalOpenMs)
+            {
+                animating = true;
+            }
+            else
+            {
+                _panelProgress = 1.0;
+                _transition = PanelTransition.None;
+            }
+        }
+        else if (_transition == PanelTransition.Closing)
+        {
+            double t = Math.Clamp((now - _transitionStartMs) / (double)Motion.PanelCloseMs, 0.0, 1.0);
+            _panelProgress = 1.0 - Motion.EaseStandard(t);
+            if (t < 1.0)
+            {
+                animating = true;
+            }
+            else
+            {
+                _panelProgress = 0.0;
+                _transition = PanelTransition.None;
+                HideNow();
+                return false;
+            }
+        }
+
+        if (_logoHoverAnimating)
+        {
+            double t = Math.Clamp((now - _logoHoverStartMs) / (double)Motion.LogoHoverMs, 0.0, 1.0);
+            _logoHoverProgress = _logoHoverFrom + (_logoHoverTarget - _logoHoverFrom) * Motion.EaseStandard(t);
+            if (t < 1.0) animating = true;
+            else
+            {
+                _logoHoverProgress = _logoHoverTarget;
+                _logoHoverAnimating = false;
+            }
+        }
+
+        if (_searchExpandAnimating)
+        {
+            double t = Math.Clamp((now - _searchExpandStartMs) / (double)Motion.SearchExpandMs, 0.0, 1.0);
+            _searchExpandProgress = _searchExpandFrom + (_searchExpandTarget - _searchExpandFrom) * Motion.EaseStandard(t);
+            if (t < 1.0) animating = true;
+            else
+            {
+                _searchExpandProgress = _searchExpandTarget;
+                _searchExpandAnimating = false;
+            }
+        }
+
+        // Animación suave de escala de iconos en hover (120 ms)
+        if (_itemHoverProgress.Count > 0)
+        {
+            double step = Math.Min(deltaMs, 100.0) / Motion.IconHoverMs;
+            int hoveredItem = _hover >= HoverItemBase ? _hover - HoverItemBase : -1;
+            var toRemove = new List<int>();
+            var keys = new List<int>(_itemHoverProgress.Keys);
+
+            foreach (int idx in keys)
+            {
+                double current = _itemHoverProgress[idx];
+                double target = idx == hoveredItem ? 1.0 : 0.0;
+                if (Math.Abs(current - target) < 0.005)
+                {
+                    if (target == 0.0) toRemove.Add(idx);
+                    else _itemHoverProgress[idx] = 1.0;
+                }
+                else
+                {
+                    double next = current < target
+                        ? Math.Min(target, current + step)
+                        : Math.Max(target, current - step);
+                    _itemHoverProgress[idx] = next;
+                    animating = true;
+                }
+            }
+
+            foreach (int idx in toRemove) _itemHoverProgress.Remove(idx);
+        }
+
+        if (Visible) RenderFrame();
+        return animating;
+    }
+
+    private void OnCaretTick(object? sender, EventArgs e)
+    {
+        if (!Visible || !_searchOpen)
+        {
+            _caretTimer.Stop();
+            return;
+        }
+        _caretVisible = !_caretVisible;
+        Redraw();
+    }
+
+    private void ResetInteractiveState()
+    {
+        _hover = -1;
+        _pressed = -1;
+        _focusedIndex = -1;
+        _searchOpen = false;
+        _searchQuery = string.Empty;
+        _logoHoverProgress = 0.0;
+        _logoHoverTarget = 0.0;
+        _logoHoverAnimating = false;
+        _searchExpandProgress = 0.0;
+        _searchExpandTarget = 0.0;
+        _searchExpandAnimating = false;
+        _itemHoverProgress.Clear();
+        _caretVisible = true;
+        _caretTimer.Stop();
+        HideTooltip();
+    }
+
+    private void OpenSearch()
+    {
+        if (_searchOpen) return;
+        _searchOpen = true;
+        _caretVisible = true;
+        _caretTimer.Start();
+        StartSearchExpand(1.0);
+        Redraw();
+    }
+
+    private void CloseSearch()
+    {
+        if (!_searchOpen) return;
+        _searchOpen = false;
+        _searchQuery = string.Empty;
+        _caretTimer.Stop();
+        ApplyFilter();
+        ResizeForContent();
+        StartSearchExpand(0.0);
+        Redraw();
+    }
+
+    private void HandleEscape()
+    {
+        if (_searchOpen)
+        {
+            if (_searchQuery.Length > 0)
+            {
+                _searchQuery = string.Empty;
+                OnSearchQueryChanged();
+            }
+            else
+            {
+                CloseSearch();
+            }
+            return;
+        }
+
+        Dismissed?.Invoke();
+    }
+
+    private void OnSearchQueryChanged()
+    {
+        _caretVisible = true;
+        _scrollRows = 0;
+        ApplyFilter();
+        _focusedIndex = _items.Count > 0 ? 0 : -1;
+        ResizeForContent();
+        Redraw();
+    }
+
+    private void ApplyFilter()
+    {
+        _items.Clear();
+        _items.AddRange(DesktopSearch.Filter(_allItems, _searchOpen ? _searchQuery : null));
+        if (_focusedIndex >= _items.Count)
+            _focusedIndex = _items.Count - 1;
+    }
+
+    private void ActivateFocusedOrFirst()
+    {
+        if (_items.Count == 0) return;
+        int index = _focusedIndex >= 0 && _focusedIndex < _items.Count ? _focusedIndex : 0;
+        ItemActivated?.Invoke(_items[index]);
+    }
+
+    private void MoveFocus(Keys key)
+    {
+        if (_items.Count == 0) return;
+
+        int next = _focusedIndex;
+        if (next < 0)
+        {
+            next = 0;
+        }
+        else
+        {
+            switch (key)
+            {
+                case Keys.Left:
+                    next = Math.Max(0, next - 1);
+                    break;
+                case Keys.Right:
+                    next = Math.Min(_items.Count - 1, next + 1);
+                    break;
+                case Keys.Up:
+                    next = Math.Max(0, next - _columns);
+                    break;
+                case Keys.Down:
+                    next = Math.Min(_items.Count - 1, next + _columns);
+                    break;
+            }
+        }
+
+        if (next == _focusedIndex) return;
+        _focusedIndex = next;
+
+        int row = _focusedIndex / Math.Max(1, _columns);
+        if (row < _scrollRows) _scrollRows = row;
+        else if (row >= _scrollRows + _visibleRows)
+            _scrollRows = Math.Clamp(row - _visibleRows + 1, 0, _maxScrollRows);
+
+        Redraw();
     }
 
     private Point ClientPoint(Message m)
@@ -207,9 +762,11 @@ internal sealed class MenuPanel : LayeredForm
 
     private void ScanItems()
     {
-        _items.Clear();
-        _items.AddRange(DesktopItems.Scan());
+        _allItems.Clear();
+        _allItems.AddRange(DesktopItems.Scan());
+        ApplyFilter();
         _hover = -1;
+        _pressed = -1;
         _scrollRows = 0;
     }
 
@@ -218,16 +775,136 @@ internal sealed class MenuPanel : LayeredForm
         HotRegion? hit = HitTest(location);
         int hover;
         if (hit == null) hover = -1;
+        else if (hit.Kind == RegionKind.LogoSearch) hover = HoverLogo;
+        else if (hit.Kind == RegionKind.SearchField) hover = HoverSearch;
         else if (hit.Kind == RegionKind.ToggleDesktop) hover = HoverToggle;
-        else if (hit.Kind == RegionKind.Exit) hover = HoverExit;
+        else if (hit.Kind == RegionKind.Close) hover = HoverClose;
         else hover = HoverItemBase + hit.Index;
 
         if (hover == _hover) return;
 
         _hover = hover;
-        Cursor = hit == null ? Cursors.Default : Cursors.Hand;
+        Cursor = hit == null
+            ? Cursors.Default
+            : hit.Kind == RegionKind.SearchField ? Cursors.IBeam : Cursors.Hand;
+
+        StartLogoHover(hover == HoverLogo && !_searchOpen ? 1.0 : 0.0);
+
+        if (hover >= HoverItemBase)
+        {
+            int idx = hover - HoverItemBase;
+            if (!AnimationsEnabled)
+            {
+                _itemHoverProgress.Clear();
+                _itemHoverProgress[idx] = 1.0;
+            }
+            else
+            {
+                _itemHoverProgress.TryAdd(idx, 0.0);
+                RequestAnimation();
+            }
+        }
+        else if (_itemHoverProgress.Count > 0)
+        {
+            if (!AnimationsEnabled) _itemHoverProgress.Clear();
+            else RequestAnimation();
+        }
+
+        UpdateTooltip(hit);
         Redraw();
     }
+
+    private void ClearHover()
+    {
+        HideTooltip();
+        if (_hover == -1 && _pressed == -1) return;
+
+        _hover = -1;
+        _pressed = -1;
+        Cursor = Cursors.Default;
+        StartLogoHover(0.0);
+
+        if (_itemHoverProgress.Count > 0)
+        {
+            if (!AnimationsEnabled) _itemHoverProgress.Clear();
+            else RequestAnimation();
+        }
+
+        Redraw();
+    }
+
+    private void StartLogoHover(double target)
+    {
+        if (Math.Abs(target - _logoHoverTarget) < 0.001) return;
+        _logoHoverTarget = target;
+        if (!AnimationsEnabled)
+        {
+            _logoHoverProgress = target;
+            _logoHoverAnimating = false;
+            return;
+        }
+        _logoHoverFrom = _logoHoverProgress;
+        _logoHoverStartMs = Environment.TickCount64;
+        _logoHoverAnimating = true;
+        RequestAnimation();
+    }
+
+    private void StartSearchExpand(double target)
+    {
+        _searchExpandTarget = target;
+        if (!AnimationsEnabled)
+        {
+            _searchExpandProgress = target;
+            _searchExpandAnimating = false;
+            return;
+        }
+        _searchExpandFrom = _searchExpandProgress;
+        _searchExpandStartMs = Environment.TickCount64;
+        _searchExpandAnimating = true;
+        RequestAnimation();
+    }
+
+    private void UpdateTooltip(HotRegion? hit)
+    {
+        if (!Visible || hit == null)
+        {
+            HideTooltip();
+            return;
+        }
+
+        string text = hit.Kind switch
+        {
+            RegionKind.LogoSearch => "Buscar (Ctrl+F)",
+            RegionKind.ToggleDesktop => DesktopToggleTooltip(),
+            RegionKind.Close => "Cerrar",
+            RegionKind.Item when hit.Index >= 0 && hit.Index < _items.Count => _items[hit.Index].Name,
+            _ => string.Empty
+        };
+
+        if (string.IsNullOrEmpty(text))
+        {
+            HideTooltip();
+            return;
+        }
+
+        if (text == _activeTooltip) return;
+        _activeTooltip = text;
+        int tx = hit.Bounds.X + hit.Bounds.Width / 2;
+        int ty = hit.Bounds.Bottom + S(6);
+        _toolTip.Show(text, this, tx, ty, 4000);
+    }
+
+    private void HideTooltip()
+    {
+        if (string.IsNullOrEmpty(_activeTooltip)) return;
+        _activeTooltip = string.Empty;
+        if (IsHandleCreated) _toolTip.Hide(this);
+    }
+
+    private string DesktopToggleTooltip()
+        => _config.Settings.DesktopIconsVisible
+            ? "Ocultar iconos del escritorio"
+            : "Mostrar iconos del escritorio";
 
     private void ScrollRows(int rows)
     {
@@ -239,6 +916,35 @@ internal sealed class MenuPanel : LayeredForm
         Services.DebugLog.Write($"Scroll={_scrollRows}/{_maxScrollRows}");
     }
 
+    private void HandlePointerDown(Point location)
+    {
+        HotRegion? region = HitTest(location);
+        if (region == null)
+        {
+            _pressed = -1;
+            return;
+        }
+
+        _pressed = region.Kind switch
+        {
+            RegionKind.LogoSearch => HoverLogo,
+            RegionKind.ToggleDesktop => HoverToggle,
+            RegionKind.Close => HoverClose,
+            RegionKind.Item => HoverItemBase + region.Index,
+            _ => -1
+        };
+
+        Redraw();
+    }
+
+    private void HandlePointerUp(Point location)
+    {
+        int wasPressed = _pressed;
+        _pressed = -1;
+        if (wasPressed != -1) Redraw();
+        HandleClick(location);
+    }
+
     private void HandleClick(Point location)
     {
         HotRegion? region = HitTest(location);
@@ -246,11 +952,18 @@ internal sealed class MenuPanel : LayeredForm
 
         switch (region.Kind)
         {
+            case RegionKind.LogoSearch:
+                OpenSearch();
+                break;
+            case RegionKind.SearchField:
+                _caretVisible = true;
+                Redraw();
+                break;
             case RegionKind.ToggleDesktop:
                 CommandRequested?.Invoke("desktop");
                 break;
-            case RegionKind.Exit:
-                CommandRequested?.Invoke("exit");
+            case RegionKind.Close:
+                Dismissed?.Invoke();
                 break;
             case RegionKind.Item:
                 if (region.Index >= 0 && region.Index < _items.Count)
@@ -260,50 +973,80 @@ internal sealed class MenuPanel : LayeredForm
     }
 
     private PanelLayout Metrics()
-        => new(S(10), S(34), S(34) + S(6), S(4), S(56), S(28), S(10), S(4) + S(6));
+        => new(
+            pad: S(12),
+            headerH: S(44),
+            gridTop: S(44) + S(6),
+            gap: S(6),
+            cellW: S(84),
+            cellH: S(88),
+            iconSize: S(48),
+            control: S(28),
+            bottomPad: S(12),
+            scrollReserve: S(8));
 
     private void ResizeForContent()
     {
         PanelLayout m = Metrics();
-        int minWidth = m.Pad * 2 + Math.Max(m.Cell, m.Control * 2 + m.Gap * 2);
-        int minHeight = m.GridTop + m.Cell + m.BottomPad;
+        int minWidth = m.Pad * 2 + Math.Max(m.CellW * 3 + m.Gap * 2, m.Control * 4 + m.Gap * 4);
+        int minHeight = m.GridTop + m.CellH + m.BottomPad;
 
         int maxWidth = Math.Max(minWidth, S(_config.Settings.MenuWidthPx));
         int maxHeight = Math.Max(minHeight, S(_config.Settings.MenuMaxHeightPx));
-        int usable = Math.Max(m.Cell, maxWidth - m.Pad * 2);
+        int usable = Math.Max(m.CellW, maxWidth - m.Pad * 2);
 
+        int countForLayout = Math.Max(1, _allItems.Count);
         _columns = m.ColumnsFor(usable);
-        _rows = m.RowsFor(_items.Count, _columns);
-        int height = FitHeight(m, _rows, minHeight, maxHeight);
-        bool scroll = _rows > m.VisibleRowsFor(height);
+        _rows = m.RowsFor(countForLayout, _columns);
+        int panelHeight = FitHeight(m, _rows, minHeight, maxHeight);
+        bool scroll = _rows > m.VisibleRowsFor(panelHeight);
 
         if (scroll)
         {
-            // Con scrollbar se reserva su hueco antes de contar columnas para no salirse del ancho.
             _columns = m.ColumnsFor(usable - m.ScrollReserve);
-            _rows = m.RowsFor(_items.Count, _columns);
-            height = FitHeight(m, _rows, minHeight, maxHeight);
-            scroll = _rows > m.VisibleRowsFor(height);
+            _rows = m.RowsFor(countForLayout, _columns);
+            panelHeight = FitHeight(m, _rows, minHeight, maxHeight);
+            scroll = _rows > m.VisibleRowsFor(panelHeight);
         }
 
-        int width = Math.Max(minWidth, m.Pad * 2 + m.GridWidth(_columns) + (scroll ? m.ScrollReserve : 0));
-        _visibleRows = m.VisibleRowsFor(height);
+        int panelWidth = Math.Max(minWidth, m.Pad * 2 + m.GridWidth(_columns) + (scroll ? m.ScrollReserve : 0));
+        // Al buscar, el ancho se mantiene (no salta) y el alto se ajusta a los resultados.
+        if (_searchOpen)
+            panelHeight = FitHeight(m, m.RowsFor(Math.Max(1, _items.Count), _columns), minHeight, maxHeight);
+
+        _panelWidth = panelWidth;
+        _panelHeight = panelHeight;
+
+        _rows = m.RowsFor(_items.Count, _columns);
+        _visibleRows = m.VisibleRowsFor(panelHeight);
         _maxScrollRows = Math.Max(0, _rows - _visibleRows);
         _scrollRows = Math.Clamp(_scrollRows, 0, _maxScrollRows);
 
-        if (Size != new Size(width, height))
+        int totalWidth = panelWidth + S(ShadowPadX) * 2;
+        int totalHeight = panelHeight + S(ShadowPadTop) + S(ShadowPadBottom);
+
+        if (Size != new Size(totalWidth, totalHeight))
         {
-            Size = new Size(width, height);
+            Size = new Size(totalWidth, totalHeight);
             ReleaseBuffer();
         }
     }
 
     private static int FitHeight(PanelLayout m, int rows, int minHeight, int maxHeight)
     {
-        int natural = m.GridTop + m.GridHeight(rows) + m.BottomPad;
+        int natural = m.GridTop + m.GridHeight(Math.Max(1, rows)) + m.BottomPad;
         if (natural > maxHeight)
             natural = m.GridTop + m.GridHeight(m.VisibleRowsFor(maxHeight)) + m.BottomPad;
         return Math.Clamp(natural, minHeight, maxHeight);
+    }
+
+    private RectangleF PanelRect(Size canvasSize)
+    {
+        float x = S(ShadowPadX);
+        float y = S(ShadowPadTop);
+        float w = Math.Max(1, canvasSize.Width - S(ShadowPadX) * 2);
+        float h = Math.Max(1, canvasSize.Height - S(ShadowPadTop) - S(ShadowPadBottom));
+        return new RectangleF(x, y, w, h);
     }
 
     private HotRegion? HitTest(Point point)
@@ -314,82 +1057,377 @@ internal sealed class MenuPanel : LayeredForm
     }
 
     protected override void Draw(Graphics g, Size size)
+        => DrawCore(g, size, allowBackdrop: true, previewMode: false);
+
+    private void DrawCore(Graphics g, Size size, bool allowBackdrop, bool previewMode)
     {
-        RecomputeLayout(size);
+        RectangleF baseRect = PanelRect(size);
+        double progress = Math.Clamp(_panelProgress, 0.0, 1.0);
+        float scaleFactor = (float)(0.96 + 0.04 * progress);
+        float offsetY = (float)((1.0 - progress) * -S(8)); // entra 8 px hacia abajo
 
-        int backgroundAlpha = (int)(_opacity * 255 * 0.90f);
-        float radius = S(12);
-        using GraphicsPath path = RoundedRectangle(
-            new RectangleF(0.5f, 0.5f, size.Width - 1f, size.Height - 1f), radius);
+        float drawW = baseRect.Width * scaleFactor;
+        float drawH = baseRect.Height * scaleFactor;
+        float drawX = baseRect.X + (baseRect.Width - drawW) / 2f;
+        float drawY = baseRect.Y + (baseRect.Height - drawH) / 2f + offsetY;
+        RectangleF panelRect = new(drawX, drawY, drawW, drawH);
 
-        DrawGlass(g, size, radius, Color.FromArgb(110, 155, 205), 96, 20);
+        RecomputeLayout(size, baseRect);
 
-        using LinearGradientBrush background = new(
-            new RectangleF(0, 0, size.Width, size.Height),
-            Color.FromArgb(backgroundAlpha, 24, 29, 38),
-            Color.FromArgb(backgroundAlpha, 13, 16, 22),
-            90f);
-        using Pen border = RoundedBorderPen(Color.FromArgb(125, 74, 96, 124));
+        GraphicsState state = g.Save();
+        try
+        {
+            // Sombra suave debajo del panel (estilo --shadow-float)
+            if (!_theme.IsHighContrast)
+            {
+                Color shadow = Color.FromArgb(
+                    ClampAlpha((int)Math.Round(_theme.ShadowColor.A * progress)),
+                    _theme.ShadowColor);
+                DrawSoftShadow(g, panelRect, S(ThemePalette.PanelRadiusDip), shadow, _scale);
+            }
 
-        g.FillPath(background, path);
+            float radius = S(ThemePalette.PanelRadiusDip);
+            using GraphicsPath panelPath = RoundedRectangle(panelRect, radius);
+
+            if (_theme.UseBlur && allowBackdrop)
+            {
+                int backdropAlpha = ClampAlpha((int)Math.Round(240 * progress));
+                DrawGlass(g, panelRect, radius, _theme.BackgroundOpaque, backdropAlpha, _theme.Background.A);
+            }
+
+            int fillAlpha = _theme.UseBlur
+                ? ClampAlpha((int)Math.Round(_theme.Background.A * progress))
+                : ClampAlpha((int)Math.Round(255 * progress));
+            using var bgBrush = new SolidBrush(Color.FromArgb(fillAlpha, _theme.BackgroundOpaque));
+            g.FillPath(bgBrush, panelPath);
+
+            int borderAlpha = ClampAlpha((int)Math.Round(_theme.Border.A * progress));
+            using var borderPen = RoundedBorderPen(
+                Color.FromArgb(borderAlpha, _theme.Border),
+                _theme.IsHighContrast ? Math.Max(1.5f, 1.5f * _scale) : 1f);
+            g.DrawPath(borderPen, panelPath);
+
+            // Transformación suave del contenido acompañando la escala/desplazamiento del panel
+            if (progress < 0.999)
+            {
+                float cx = baseRect.X + baseRect.Width / 2f;
+                float cy = baseRect.Y + baseRect.Height / 2f;
+                g.TranslateTransform(cx, cy + offsetY);
+                g.ScaleTransform(scaleFactor, scaleFactor);
+                g.TranslateTransform(-cx, -cy);
+            }
+
+            DrawHeader(g, baseRect, progress);
+            DrawGrid(g, baseRect, progress, previewMode);
+
+            if (_maxScrollRows > 0) DrawScrollbar(g, progress);
+        }
+        finally
+        {
+            g.Restore(state);
+        }
+    }
+
+    private void DrawHeader(Graphics g, RectangleF panelRect, double panelAlpha)
+    {
+        PanelLayout m = Metrics();
+        int controlY = (int)panelRect.Y + (m.HeaderH - m.Control) / 2;
+        int leftX = (int)panelRect.X + m.Pad;
+        int closeX = (int)panelRect.Right - m.Pad - m.Control;
+        int toggleX = closeX - m.Gap - m.Control;
+
+        Rectangle logoRect = new(leftX, controlY, m.Control, m.Control);
+        Rectangle toggleRect = new(toggleX, controlY, m.Control, m.Control);
+        Rectangle closeRect = new(closeX, controlY, m.Control, m.Control);
+
+        // Separador sutil bajo la cabecera
+        using (var sepPen = new Pen(ApplyAlpha(_theme.Border, panelAlpha), 1f))
+        {
+            float sepY = panelRect.Y + m.HeaderH;
+            g.DrawLine(sepPen, panelRect.X + m.Pad, sepY, panelRect.Right - m.Pad, sepY);
+        }
+
+        // Botón logo / barra de búsqueda expandible (250 ms)
+        int maxSearchW = Math.Max(m.Control, toggleX - m.Gap * 2 - leftX);
+        int currentSearchW = (int)Math.Round(m.Control + (maxSearchW - m.Control) * _searchExpandProgress);
+        Rectangle searchRect = new(leftX, controlY, currentSearchW, m.Control);
+
+        if (_searchExpandProgress > 0.01)
+        {
+            DrawSearchBox(g, searchRect, panelAlpha);
+        }
+        else
+        {
+            DrawLogoButton(g, logoRect, panelAlpha);
+        }
+
+        // Botón ojo (ocultar/mostrar iconos)
+        DrawHeaderButtonBackground(g, toggleRect, _hover == HoverToggle, _pressed == HoverToggle, panelAlpha);
+        Color toggleColor = _hover == HoverToggle ? _theme.TextPrimary : _theme.TextSecondary;
+        using (var eyePen = new Pen(ApplyAlpha(toggleColor, panelAlpha), Math.Max(1.25f, 1.35f * _scale))
+        {
+            LineJoin = LineJoin.Round,
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round
+        })
+        using (var pupilBrush = new SolidBrush(ApplyAlpha(toggleColor, panelAlpha)))
+        {
+            DrawEye(g, toggleRect, _config.Settings.DesktopIconsVisible, eyePen, pupilBrush);
+        }
+
+        // Botón cerrar
+        DrawHeaderButtonBackground(g, closeRect, _hover == HoverClose, _pressed == HoverClose, panelAlpha);
+        Color closeColor = _hover == HoverClose ? _theme.TextPrimary : _theme.TextSecondary;
+        using (var crossPen = new Pen(ApplyAlpha(closeColor, panelAlpha), Math.Max(1.25f, 1.35f * _scale))
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round
+        })
+        {
+            DrawCross(g, closeRect, crossPen);
+        }
+    }
+
+    private void DrawLogoButton(Graphics g, Rectangle bounds, double panelAlpha)
+    {
+        if (_logoHoverProgress > 0.01 || _hover == HoverLogo)
+        {
+            double bgAlpha = Math.Max(_logoHoverProgress, _hover == HoverLogo ? 1.0 : 0.0) * panelAlpha;
+            using var hoverPath = RoundedRectangle(bounds, S(ThemePalette.ControlRadiusDip));
+            using var hoverBrush = new SolidBrush(ApplyAlpha(_theme.HoverFill, bgAlpha));
+            g.FillPath(hoverBrush, hoverPath);
+        }
+
+        // Logo de Xhanni Studios (20x20) con crossfade a lupa (150 ms)
+        double logoAlpha = (1.0 - _logoHoverProgress) * panelAlpha;
+        if (logoAlpha > 0.01)
+        {
+            int logoPx = S(20);
+            RectangleF dst = new(
+                bounds.X + (bounds.Width - logoPx) / 2f,
+                bounds.Y + (bounds.Height - logoPx) / 2f,
+                logoPx,
+                logoPx);
+            DrawBrandLogo(g, dst, (float)logoAlpha);
+        }
+
+        double magnifierAlpha = _logoHoverProgress * panelAlpha;
+        if (magnifierAlpha > 0.01)
+        {
+            DrawSearchGlyph(g, bounds, ApplyAlpha(_theme.TextPrimary, magnifierAlpha));
+        }
+    }
+
+    private void DrawSearchBox(Graphics g, Rectangle bounds, double panelAlpha)
+    {
+        float radius = S(ThemePalette.ControlRadiusDip);
+        using var path = RoundedRectangle(bounds, radius);
+        using var fill = new SolidBrush(ApplyAlpha(_theme.SearchFill, panelAlpha));
+        g.FillPath(fill, path);
+
+        Color borderColor = _searchOpen ? _theme.Accent : _theme.Border;
+        using var border = RoundedBorderPen(ApplyAlpha(borderColor, panelAlpha), _searchOpen ? 1.5f : 1f);
         g.DrawPath(border, path);
 
-        using var secondary = new SolidBrush(Color.FromArgb(138, 147, 163));
-        using var dim = new SolidBrush(Color.FromArgb(105, 113, 126));
+        // Lupa fija a la izquierda
+        int iconArea = S(28);
+        Rectangle glyphRect = new(bounds.X, bounds.Y, Math.Min(iconArea, bounds.Width), bounds.Height);
+        DrawSearchGlyph(g, glyphRect, ApplyAlpha(_theme.TextSecondary, panelAlpha));
 
-        Rectangle toggleRect = RegionOf(RegionKind.ToggleDesktop, 0);
-        Rectangle exitRect = RegionOf(RegionKind.Exit, 0);
-        using var iconPen = new Pen(_hover == HoverToggle || _hover == HoverExit
-            ? Color.FromArgb(230, 233, 239)
-            : Color.FromArgb(138, 147, 163), Math.Max(1f, 1.3f * _scale))
+        if (_searchExpandProgress < 0.35 || bounds.Width < S(64)) return;
+
+        double textAlpha = Math.Clamp((_searchExpandProgress - 0.35) / 0.65, 0.0, 1.0) * panelAlpha;
+        RectangleF textRect = new(
+            bounds.X + iconArea,
+            bounds.Y,
+            Math.Max(0, bounds.Width - iconArea - S(8)),
+            bounds.Height);
+
+        using Font font = ThemeService.CreateFont(SFloat(ThemePalette.SearchFontSizePx));
+        using var fmt = new StringFormat
         {
-            LineJoin = LineJoin.Round
+            Alignment = StringAlignment.Near,
+            LineAlignment = StringAlignment.Center,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
         };
 
-        DrawEye(g, toggleRect, _config.Settings.DesktopIconsVisible, iconPen, secondary);
-        DrawCross(g, exitRect, iconPen);
+        bool hasText = _searchQuery.Length > 0;
+        string display = hasText ? _searchQuery : "Buscar en el escritorio";
+        Color color = hasText ? _theme.TextPrimary : _theme.TextSecondary;
+        using var textBrush = new SolidBrush(ApplyAlpha(color, textAlpha));
+        g.DrawString(display, font, textBrush, textRect, fmt);
 
-        int iconSize = S(32);
+        // Caret parpadeante
+        if (_searchOpen && _caretVisible && textAlpha > 0.5)
+        {
+            float textW = hasText
+                ? MeasureStringWidth(g, _searchQuery, font)
+                : 0f;
+            float caretX = Math.Min(textRect.Right - S(2), textRect.X + textW + (hasText ? 1f : 0f));
+            float caretPad = S(6);
+            using var caretPen = new Pen(ApplyAlpha(_theme.Accent, textAlpha), Math.Max(1.2f, 1.4f * _scale));
+            g.DrawLine(caretPen, caretX, bounds.Y + caretPad, caretX, bounds.Bottom - caretPad);
+        }
+    }
+
+    private void DrawHeaderButtonBackground(Graphics g, Rectangle bounds, bool hovered, bool pressed, double panelAlpha)
+    {
+        if (!hovered && !pressed) return;
+        using var path = RoundedRectangle(bounds, S(ThemePalette.ControlRadiusDip));
+        double boost = pressed ? 1.5 : 1.0;
+        using var brush = new SolidBrush(ApplyAlpha(_theme.HoverFill, panelAlpha * boost));
+        g.FillPath(brush, path);
+    }
+
+    private void DrawGrid(Graphics g, RectangleF panelRect, double panelAlpha, bool previewMode)
+    {
+        if (_items.Count == 0)
+        {
+            string emptyMsg = _searchOpen && _searchQuery.Length > 0
+                ? $"Sin resultados para «{_searchQuery}»"
+                : "No hay elementos en el escritorio";
+
+            PanelLayout m = Metrics();
+            RectangleF emptyRect = new(
+                panelRect.X + m.Pad,
+                panelRect.Y + m.GridTop,
+                panelRect.Width - m.Pad * 2,
+                Math.Max(S(40), panelRect.Height - m.GridTop - m.BottomPad));
+
+            using Font font = ThemeService.CreateFont(SFloat(ThemePalette.SearchFontSizePx));
+            using var brush = new SolidBrush(ApplyAlpha(_theme.TextSecondary, panelAlpha));
+            using var fmt = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center,
+                Trimming = StringTrimming.EllipsisCharacter
+            };
+            g.DrawString(emptyMsg, font, brush, emptyRect, fmt);
+            return;
+        }
+
+        PanelLayout layout = Metrics();
+        int iconSize = layout.IconSize;
+        long elapsedOpenMs = _transition == PanelTransition.Opening
+            ? Environment.TickCount64 - _transitionStartMs
+            : 10000;
+
+        using Font labelFont = ThemeService.CreateFont(SFloat(ThemePalette.ItemFontSizePx));
+        using var labelFormat = new StringFormat
+        {
+            Alignment = StringAlignment.Center,
+            LineAlignment = StringAlignment.Near,
+            Trimming = StringTrimming.EllipsisCharacter,
+            FormatFlags = StringFormatFlags.NoWrap
+        };
+
+        int visibleIndex = 0;
         foreach (HotRegion region in _regions)
         {
             if (region.Kind != RegionKind.Item) continue;
             Rectangle cell = region.Bounds;
+            int idx = region.Index;
+            if (idx < 0 || idx >= _items.Count) continue;
 
-            if (_hover == HoverItemBase + region.Index)
+            // Entrada escalonada de iconos: 15 ms cada uno, máximo 150 ms
+            double itemAlpha = panelAlpha;
+            float itemOffsetY = 0f;
+            if (!previewMode && _transition == PanelTransition.Opening && AnimationsEnabled)
             {
-                using var hoverFill = new SolidBrush(Color.FromArgb(30, 38, 48));
-                using var hoverPath = RoundedRectangle(cell, S(6));
+                double delay = Motion.StaggerDelayMs(visibleIndex);
+                double t = Math.Clamp((elapsedOpenMs - delay) / 140.0, 0.0, 1.0);
+                double eased = Motion.EaseStandard(t);
+                itemAlpha = panelAlpha * eased;
+                itemOffsetY = (float)((1.0 - eased) * S(6));
+            }
+            visibleIndex++;
+
+            bool isHovered = _hover == HoverItemBase + idx;
+            bool isPressed = _pressed == HoverItemBase + idx;
+            bool isFocused = _focusedIndex == idx;
+
+            double hoverAnim = _itemHoverProgress.TryGetValue(idx, out double hp)
+                ? Motion.EaseStandard(hp)
+                : (isHovered ? 1.0 : 0.0);
+
+            if (hoverAnim > 0.01)
+            {
+                using var hoverPath = RoundedRectangle(cell, S(ThemePalette.ControlRadiusDip));
+                using var hoverFill = new SolidBrush(ApplyAlpha(_theme.HoverFill, itemAlpha * hoverAnim));
                 g.FillPath(hoverFill, hoverPath);
             }
 
-            MenuItemModel item = _items[region.Index];
+            // Foco de teclado visible: anillo de 2 px del color de acento
+            if (isFocused)
+            {
+                RectangleF focusRect = new(cell.X + 1f, cell.Y + 1f, cell.Width - 2f, cell.Height - 2f);
+                using var focusPath = RoundedRectangle(focusRect, S(ThemePalette.ControlRadiusDip));
+                using var focusPen = RoundedBorderPen(ApplyAlpha(_theme.Accent, itemAlpha), Math.Max(2f, 2f * _scale));
+                g.DrawPath(focusPen, focusPath);
+            }
+
+            // Escala de icono: 1,04x en hover (120 ms), 0,96x al presionar
+            float iconScale = isPressed ? 0.96f : (float)(1.0 + 0.04 * hoverAnim);
+            float drawIconSize = iconSize * iconScale;
+
+            float iconCenterX = cell.X + cell.Width / 2f;
+            float iconCenterY = cell.Y + S(10) + iconSize / 2f + itemOffsetY;
+            RectangleF iconRect = new(
+                iconCenterX - drawIconSize / 2f,
+                iconCenterY - drawIconSize / 2f,
+                drawIconSize,
+                drawIconSize);
+
+            MenuItemModel item = _items[idx];
             Bitmap? icon = _icons.Get(item.Path, iconSize);
             if (icon != null)
             {
-                var target = new RectangleF(
-                    cell.X + (cell.Width - iconSize) / 2f,
-                    cell.Y + (cell.Height - iconSize) / 2f,
-                    iconSize,
-                    iconSize);
-                g.DrawImage(icon, target);
+                DrawBitmapWithAlpha(g, icon, iconRect, (float)itemAlpha);
             }
             else
             {
-                DrawFallback(g, cell, dim);
+                DrawFallbackIcon(g, iconRect, item, itemAlpha);
             }
-        }
 
-        if (_maxScrollRows > 0) DrawScrollbar(g, size);
+            // Nombre debajo del icono: 1 línea, 12 px, con puntos suspensivos
+            RectangleF labelRect = new(
+                cell.X + S(4),
+                cell.Y + S(10) + iconSize + S(6) + itemOffsetY,
+                cell.Width - S(8),
+                S(18));
+            using var labelBrush = new SolidBrush(ApplyAlpha(_theme.TextPrimary, itemAlpha));
+            g.DrawString(item.Name, labelFont, labelBrush, labelRect, labelFormat);
+        }
     }
 
-    private void RecomputeLayout(Size size)
+    private void RecomputeLayout(Size canvasSize, RectangleF panelRect)
     {
         _regions.Clear();
 
         PanelLayout m = Metrics();
-        int controlY = (m.HeaderH - m.Control) / 2;
-        int exitX = size.Width - m.Pad - m.Control;
-        int toggleX = exitX - m.Gap * 2 - m.Control;
+        int controlY = (int)panelRect.Y + (m.HeaderH - m.Control) / 2;
+        int leftX = (int)panelRect.X + m.Pad;
+        int closeX = (int)panelRect.Right - m.Pad - m.Control;
+        int toggleX = closeX - m.Gap - m.Control;
+
+        if (_searchOpen)
+        {
+            int searchW = Math.Max(m.Control, toggleX - m.Gap * 2 - leftX);
+            _regions.Add(new HotRegion
+            {
+                Bounds = new Rectangle(leftX, controlY, searchW, m.Control),
+                Kind = RegionKind.SearchField
+            });
+        }
+        else
+        {
+            _regions.Add(new HotRegion
+            {
+                Bounds = new Rectangle(leftX, controlY, m.Control, m.Control),
+                Kind = RegionKind.LogoSearch
+            });
+        }
 
         _regions.Add(new HotRegion
         {
@@ -398,36 +1436,36 @@ internal sealed class MenuPanel : LayeredForm
         });
         _regions.Add(new HotRegion
         {
-            Bounds = new Rectangle(exitX, controlY, m.Control, m.Control),
-            Kind = RegionKind.Exit
+            Bounds = new Rectangle(closeX, controlY, m.Control, m.Control),
+            Kind = RegionKind.Close
         });
 
         _columns = Math.Max(1, _columns);
         _rows = m.RowsFor(_items.Count, _columns);
-        _visibleRows = m.VisibleRowsFor(size.Height);
+        _visibleRows = m.VisibleRowsFor((int)panelRect.Height);
         _maxScrollRows = Math.Max(0, _rows - _visibleRows);
         _scrollRows = Math.Clamp(_scrollRows, 0, _maxScrollRows);
 
         _gridWidth = m.GridWidth(_columns);
-        _gridTop = m.GridTop;
-        _gridBottom = m.GridTop + m.GridHeight(_visibleRows);
+        _gridTop = (int)panelRect.Y + m.GridTop;
+        _gridBottom = _gridTop + m.GridHeight(_visibleRows);
 
-        int contentWidth = Math.Max(0, size.Width - m.Pad * 2);
+        int contentWidth = Math.Max(0, (int)panelRect.Width - m.Pad * 2);
         int occupied = _gridWidth + (_maxScrollRows > 0 ? m.ScrollReserve : 0);
-        _gridLeft = m.Pad + Math.Max(0, (contentWidth - occupied) / 2);
+        _gridLeft = (int)panelRect.X + m.Pad + Math.Max(0, (contentWidth - occupied) / 2);
 
         for (int row = _scrollRows; row < Math.Min(_rows, _scrollRows + _visibleRows); row++)
         {
-            int y = _gridTop + (row - _scrollRows) * (m.Cell + m.Gap);
+            int y = _gridTop + (row - _scrollRows) * (m.CellH + m.Gap);
             for (int column = 0; column < _columns; column++)
             {
                 int index = row * _columns + column;
                 if (index >= _items.Count) break;
 
-                int x = _gridLeft + column * (m.Cell + m.Gap);
+                int x = _gridLeft + column * (m.CellW + m.Gap);
                 _regions.Add(new HotRegion
                 {
-                    Bounds = new Rectangle(x, y, m.Cell, m.Cell),
+                    Bounds = new Rectangle(x, y, m.CellW, m.CellH),
                     Kind = RegionKind.Item,
                     Index = index
                 });
@@ -435,10 +1473,70 @@ internal sealed class MenuPanel : LayeredForm
         }
     }
 
+    private void DrawBrandLogo(Graphics g, RectangleF dst, float alpha)
+    {
+        // Marca de Xhanni Studios (Marca/svg/logo-servidor.svg) dibujada en vector y sin el fondo
+        // cuadrado, para que sea nítida con cualquier escala y siga el modo claro u oscuro.
+        // Coordenadas del SVG recortadas a la caja 80..432 (352 unidades).
+        float k = dst.Width / 352f;
+        PointF P(float x, float y) => new(dst.X + (x - 80f) * k, dst.Y + (y - 80f) * k);
+        var oldSmoothing = g.SmoothingMode;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+
+        float r = 165f * k;
+        PointF c = P(256f, 256f);
+        using (var ring = new Pen(ApplyAlpha(Color.FromArgb(110, _theme.TextPrimary), alpha), Math.Max(1f, 5.61f * k)))
+            g.DrawEllipse(ring, c.X - r, c.Y - r, r * 2, r * 2);
+
+        using (var x = new Pen(ApplyAlpha(_theme.TextPrimary, alpha), 46.2f * k)
+               { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+        {
+            g.DrawLine(x, P(183.4f, 183.4f), P(328.6f, 328.6f));
+            g.DrawLine(x, P(328.6f, 183.4f), P(183.4f, 328.6f));
+        }
+
+        float dr = 24.75f * k;
+        PointF d = P(372.67f, 139.33f);
+        Color mint = _theme.IsLight ? Color.FromArgb(0x1F, 0x9D, 0x74) : Color.FromArgb(0x8F, 0xE3, 0xC3);
+        using (var dot = new SolidBrush(ApplyAlpha(mint, alpha)))
+            g.FillEllipse(dot, d.X - dr, d.Y - dr, dr * 2, dr * 2);
+
+        g.SmoothingMode = oldSmoothing;
+    }
+
+    private void DrawSearchGlyph(Graphics g, Rectangle bounds, Color color)
+    {
+        string? iconFont = ThemeService.IconFontFamilyName;
+        if (!string.IsNullOrEmpty(iconFont))
+        {
+            using var font = new Font(iconFont, SFloat(14f), FontStyle.Regular, GraphicsUnit.Pixel);
+            using var brush = new SolidBrush(color);
+            using var fmt = new StringFormat
+            {
+                Alignment = StringAlignment.Center,
+                LineAlignment = StringAlignment.Center
+            };
+            g.DrawString("\uE721", font, brush, bounds, fmt);
+            return;
+        }
+
+        // Respaldo vectorial nítido (lupa)
+        float cx = bounds.X + bounds.Width / 2f - S(1);
+        float cy = bounds.Y + bounds.Height / 2f - S(1);
+        float r = S(5);
+        using var pen = new Pen(color, Math.Max(1.3f, 1.4f * _scale))
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round
+        };
+        g.DrawEllipse(pen, cx - r, cy - r, r * 2f, r * 2f);
+        g.DrawLine(pen, cx + r * 0.72f, cy + r * 0.72f, cx + r * 1.45f, cy + r * 1.45f);
+    }
+
     private void DrawEye(Graphics g, Rectangle bounds, bool visible, Pen pen, Brush pupil)
     {
-        float w = S(18);
-        float h = S(12);
+        float w = S(16);
+        float h = S(10);
         float x = bounds.X + (bounds.Width - w) / 2f;
         float y = bounds.Y + (bounds.Height - h) / 2f;
 
@@ -454,42 +1552,82 @@ internal sealed class MenuPanel : LayeredForm
     {
         float cx = bounds.X + bounds.Width / 2f;
         float cy = bounds.Y + bounds.Height / 2f;
-        float d = S(5);
+        float d = S(4);
         g.DrawLine(pen, cx - d, cy - d, cx + d, cy + d);
         g.DrawLine(pen, cx + d, cy - d, cx - d, cy + d);
     }
 
-    private void DrawFallback(Graphics g, Rectangle cell, Brush brush)
+    private void DrawFallbackIcon(Graphics g, RectangleF iconRect, MenuItemModel item, double alpha)
     {
-        float d = S(16);
-        using var shape = RoundedRectangle(
-            new RectangleF(cell.X + (cell.Width - d) / 2f, cell.Y + (cell.Height - d) / 2f, d, d), S(4));
-        g.FillPath(brush, shape);
+        Color tint = item.Type == ItemType.Folder
+            ? Color.FromArgb(255, 240, 185, 65)
+            : _theme.Accent;
+
+        using var shape = RoundedRectangle(iconRect, S(10));
+        using var fill = new SolidBrush(ApplyAlpha(Color.FromArgb(52, tint), alpha));
+        using var stroke = RoundedBorderPen(ApplyAlpha(Color.FromArgb(140, tint), alpha), 1f);
+        g.FillPath(fill, shape);
+        g.DrawPath(stroke, shape);
+
+        string glyph = string.IsNullOrWhiteSpace(item.Name)
+            ? "?"
+            : item.Name.Trim()[0].ToString().ToUpperInvariant();
+        using Font font = ThemeService.CreateFont(SFloat(18f), FontStyle.Bold);
+        using var textBrush = new SolidBrush(ApplyAlpha(_theme.TextPrimary, alpha));
+        using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString(glyph, font, textBrush, iconRect, fmt);
     }
 
-    private void DrawScrollbar(Graphics g, Size size)
+    private void DrawScrollbar(Graphics g, double panelAlpha)
     {
         int trackHeight = Math.Max(0, _gridBottom - _gridTop);
-        int thumbHeight = Math.Clamp(trackHeight * _visibleRows / Math.Max(1, _rows), S(16), trackHeight);
+        if (trackHeight <= 0 || _maxScrollRows <= 0) return;
+
+        int thumbHeight = Math.Clamp(trackHeight * _visibleRows / Math.Max(1, _rows), S(20), trackHeight);
         int thumbY = _gridTop + (trackHeight - thumbHeight) * _scrollRows / _maxScrollRows;
         int x = _gridLeft + _gridWidth + S(4);
 
-        using var track = new SolidBrush(Color.FromArgb(32, 38, 46));
-        using var thumb = new SolidBrush(Color.FromArgb(120, 138, 147, 163));
-        using GraphicsPath trackPath = RoundedRectangle(
-            new RectangleF(x, _gridTop, S(2), trackHeight), S(1));
-        using GraphicsPath thumbPath = RoundedRectangle(
-            new RectangleF(x, thumbY, S(2), thumbHeight), S(1));
+        using var track = new SolidBrush(ApplyAlpha(_theme.ScrollbarTrack, panelAlpha));
+        using var thumb = new SolidBrush(ApplyAlpha(_theme.ScrollbarThumb, panelAlpha));
+        using GraphicsPath trackPath = RoundedRectangle(new RectangleF(x, _gridTop, S(3), trackHeight), S(1));
+        using GraphicsPath thumbPath = RoundedRectangle(new RectangleF(x, thumbY, S(3), thumbHeight), S(1));
         g.FillPath(track, trackPath);
         g.FillPath(thumb, thumbPath);
     }
 
-    private Rectangle RegionOf(RegionKind kind, int index)
+    private static void DrawBitmapWithAlpha(Graphics g, Bitmap bmp, RectangleF dst, float alpha)
     {
-        foreach (HotRegion region in _regions)
-            if (region.Kind == kind && region.Index == index) return region.Bounds;
-        return Rectangle.Empty;
+        alpha = Math.Clamp(alpha, 0f, 1f);
+        if (alpha >= 0.999f)
+        {
+            g.DrawImage(bmp, dst);
+            return;
+        }
+
+        var cm = new ColorMatrix { Matrix33 = alpha };
+        using var attrs = new ImageAttributes();
+        attrs.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+        PointF[] pts =
+        {
+            new(dst.Left, dst.Top),
+            new(dst.Right, dst.Top),
+            new(dst.Left, dst.Bottom)
+        };
+        g.DrawImage(bmp, pts, new RectangleF(0, 0, bmp.Width, bmp.Height), GraphicsUnit.Pixel, attrs);
     }
 
+    private static float MeasureStringWidth(Graphics g, string text, Font font)
+    {
+        if (string.IsNullOrEmpty(text)) return 0f;
+        using var fmt = StringFormat.GenericTypographic;
+        fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+        return g.MeasureString(text, font, 10000, fmt).Width;
+    }
+
+
+    private static Color ApplyAlpha(Color color, double factor)
+        => Color.FromArgb(ClampAlpha((int)Math.Round(color.A * Math.Clamp(factor, 0.0, 2.0))), color.R, color.G, color.B);
+
     private int S(int dip) => (int)Math.Round(dip * _scale);
+    private float SFloat(float dip) => dip * _scale;
 }

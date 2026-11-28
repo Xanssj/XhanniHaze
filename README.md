@@ -4,8 +4,10 @@ Utilidad local para Windows de **Xhanni Studios** que mantiene el escritorio lim
 que hay realmente en él** en una cuadrícula compacta de iconos, que aparece desde el borde superior.
 
 - **Burbuja superior:** sube el cursor al **centro del borde superior** (`y = 0`, configurable) → aparece una burbuja alargada y translúcida, centrada en ese monitor, con cristal suave y un resplandor perimetral muy tenue que responde al hover. Al sacar el cursor se desvanece gradualmente en lugar de desaparecer de golpe; haz clic para desplegar el menú. El resto del borde no activa nada.
-- **Cuadrícula de iconos:** solo programas, accesos directos, carpetas y archivos del escritorio del usuario y del público. Sin panel lateral, texto en las celdas ni tooltips: el cursor solo resalta sutilmente la celda.
-- **Controles mínimos:** solo dos acciones en la cabecera: Ocultar/Mostrar escritorio y Salir. El resto de acciones siguen en la bandeja.
+- **Cuadrícula de iconos:** solo programas, accesos directos, carpetas y archivos del escritorio del usuario y del público, con su nombre debajo y sin la flecha de acceso directo.
+- **Buscador:** el logo de Xhanni Studios, arriba a la izquierda, se convierte en lupa al pasar el cursor. Haz clic, pulsa `Ctrl+F` o empieza a escribir para filtrar los iconos (sin importar mayúsculas ni tildes). `Enter` abre el primer resultado y `Esc` borra o cierra la búsqueda.
+- **Controles mínimos:** en la cabecera, Ocultar/Mostrar iconos del escritorio y Cerrar. El resto de acciones están en la bandeja.
+- **Diseño:** sigue el modo claro u oscuro de Windows, con material translúcido, animaciones suaves y foco de teclado visible. Respeta los ajustes de Windows de transparencia, animaciones y alto contraste.
 - **Scroll fluido:** la rueda del ratón desplaza la cuadrícula; los iconos se extraen del Shell y se cachean, por lo que no se pierde tiempo al volver sobre celdas ya vistas.
 - **Atajo global:** `Ctrl + Shift + Space` abre/cierra el menú; `Esc` lo cierra. Configurable en `config.json`.
 - **Cero desperdicio en pantalla completa:** si la ventana activa cubre el monitor (juego exclusivo, *borderless*, F11), se desinstala el hook del ratón, se ocultan y liberan las ventanas y se detiene todo dibujo. Quedan solo un `WinEvent` y un timer de 750 ms para detectar la salida.
@@ -44,7 +46,7 @@ Ejecutar:
 
 ## Arranque automático
 
-Hay **tres modos**, elegibles en la bandeja (*Iniciar con Windows*) o en `config.json`:
+Hay **tres modos**, elegibles en la bandeja (*Iniciar con Windows*: Al iniciar sesión, Con el Programador de tareas o No) o en `config.json`:
 
 ```json
 "startup": "registry"
@@ -93,15 +95,13 @@ y aún no existe la nueva, se copia automáticamente al iniciar sin borrar la or
   no hay que configurar una lista. Los elementos ocultos y `desktop.ini` se omiten.
 - **Categorías antiguas:** el array `categories` de `config.json` se conserva en el archivo
   para no perder datos, pero la interfaz ya no lo utiliza.
-- **Interacción:** clic en un icono lo abre con su aplicación asociada; la rueda desplaza la
-  cuadrícula. No se muestran nombres emergentes al pasar el cursor.
+- **Interacción:** clic o `Enter` en un icono lo abre con su aplicación asociada; las flechas
+  mueven la selección y la rueda desplaza la cuadrícula.
 - **Recarga en caliente:** al guardar el JSON se recarga en 300 ms sin reiniciar. Si el JSON
   es inválido, se conserva la última configuración válida y se avisa en la bandeja.
-- **Tema:** fondo casi negro con cristal suave, bordes redondeados con anti-aliasing real,
-  transparencia per-píxel sin halo blanco y transiciones cortas al aparecer y al abrir el menú.
-  Sin tarjetas, texto en las celdas, tooltips ni línea divisoria: solo un resaltado muy sutil
-  al pasar el cursor y una barra de scroll fina.
-- **Iconos:** se obtienen con `SHGetFileInfo` (incluyendo overlays de accesos directos) y se
+- **Tema:** sigue el modo claro u oscuro de Windows en vivo, con los colores de Xhanni Studios,
+  bordes redondeados, transparencia per-píxel sin halo y transiciones cortas.
+- **Iconos:** se obtienen con `SHGetFileInfo` (sin la flecha de acceso directo) y se
   cachean por ruta y tamaño. Solo se extraen los visibles.
 
 Opciones principales:
@@ -154,6 +154,10 @@ Opciones principales:
   `SHELLDLL_DefView` puede no existir; se muestra el aviso en la bandeja y el menú sigue funcionando.
 - **Diagnóstico:** define `XHANNIHAZE_DEBUG=1` antes de iniciar para registrar los cambios de
   estado en `%LOCALAPPDATA%\XhanniHaze\debug.log`. Por defecto no se escribe ningún archivo.
+
+## Contribuir
+
+Los reportes de errores y las mejoras son bienvenidos en los issues y pull requests de GitHub. Antes de abrir un pull request, compila con 0 advertencias y corre `dotnet test XhanniHaze.sln`. Lee el [Código de Conducta](CODE_OF_CONDUCT.md); para fallos de seguridad, sigue [SECURITY.md](SECURITY.md).
 
 ## Licencia
 

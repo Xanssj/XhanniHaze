@@ -16,6 +16,7 @@ namespace XhanniHaze;
 internal sealed class AppContext : ApplicationContext
 {
     private readonly ConfigService _config;
+    private readonly ThemeService _theme;
     private readonly EdgeTab _tab;
     private readonly MenuPanel _menu;
     private readonly GlobalHotKeys _hotkeys;
@@ -35,6 +36,7 @@ internal sealed class AppContext : ApplicationContext
     public AppContext(ConfigService config)
     {
         _config = config;
+        _theme = new ThemeService();
         _tab = new EdgeTab();
         _menu = new MenuPanel();
         _hotkeys = new GlobalHotKeys();
@@ -67,11 +69,13 @@ internal sealed class AppContext : ApplicationContext
         _tray.StartupModeChanged += ChangeStartupMode;
 
         _config.Changed += ApplyConfig;
+        _theme.ThemeChanged += ApplyTheme;
 
         SystemEvents.DisplaySettingsChanged += OnSystemChange;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerMode;
 
+        ApplyTheme(_theme.Current);
         ApplyConfig();
         RegisterMainHotkey();
 
@@ -130,7 +134,7 @@ internal sealed class AppContext : ApplicationContext
         if (_suspended)
         {
             _mouse.Uninstall();          // deja de escuchar la posición del cursor
-            CloseMenu();
+            CloseMenu(immediate: true);
             _tab.HideTab(immediate: true);
             _tab.ReleaseBuffer();        // libera los bitmaps
             _menu.ReleaseResources();    // libera bitmaps e iconos cacheados
@@ -141,6 +145,14 @@ internal sealed class AppContext : ApplicationContext
             _tray.SetSuspended(false);
             _mouse.Install();            // la pestaña reaparece al volver al borde
         }
+    }
+
+    private void ApplyTheme(ThemePalette theme)
+    {
+        if (_disposed) return;
+        _tab.ApplyTheme(theme);
+        _menu.ApplyTheme(theme);
+        _tray.ApplyTheme(theme);
     }
 
     private void ApplyConfig()
@@ -216,19 +228,19 @@ internal sealed class AppContext : ApplicationContext
 
         Point cursor = Cursor.Position;
         _menu.Open(cursor, MonitorHelper.ForPoint(cursor), _tab.Height);
-        _hotkeys.Set(2, 0, Keys.Escape); // Esc dinámico solo mientras el menú está abierto
     }
 
-    private void CloseMenu()
+    private void CloseMenu() => CloseMenu(immediate: false);
+
+    private void CloseMenu(bool immediate)
     {
         if (!_menu.Visible) return;
-        _menu.HideMenu();
-        _hotkeys.Unregister(2);
+        _menu.HideMenu(immediate);
     }
 
     private void OnItemActivated(MenuItemModel item)
     {
-        CloseMenu();
+        CloseMenu(immediate: true);
         Launcher.Activate(item);
     }
 
@@ -278,11 +290,13 @@ internal sealed class AppContext : ApplicationContext
         _disposed = true;
 
         _config.Changed -= ApplyConfig;
+        _theme.ThemeChanged -= ApplyTheme;
 
         _watch.Stop();
         _detector.Stop();
         _mouse.Dispose();
         _hotkeys.Dispose();
+        _theme.Dispose();
 
         SystemEvents.DisplaySettingsChanged -= OnSystemChange;
         SystemEvents.SessionSwitch -= OnSessionSwitch;

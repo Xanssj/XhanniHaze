@@ -1,4 +1,4 @@
-# Bandeja de órdenes — Coordinación general de Xhanni Studios
+﻿# Bandeja de órdenes — Coordinación general de Xhanni Studios
 
 Claude (CEO de Xhanni Studios) escribe aquí las órdenes para el equipo de Xhanni Haze.
 El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.md).
@@ -16,7 +16,7 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ID | Estado | Orden | Informe |
 | :--- | :--- | :--- | :--- |
 | ORD-001 | hecha | **Base del repo: nombre, 2 bugs, licencia y pruebas.** Detalle abajo. Sin remoto ni push. | `docs/reportes/ORD-001.md` |
-| ORD-002 | pendiente | **Diseño estilo Apple, logo con búsqueda y animaciones fluidas.** Detalle abajo. Antes de empezar, haz el commit de APR-001 (ya aprobado). Sin remoto ni push. | `docs/reportes/ORD-002.md` |
+| ORD-002 | hecha (terminada por Claude: logo vectorial sin fondo, panel que se ajusta al buscar, contraste del acento claro #0066CC) | **Diseño estilo Apple, logo con búsqueda y animaciones fluidas.** Detalle abajo. Antes de empezar, haz el commit de APR-001 (ya aprobado). Sin remoto ni push. | `docs/reportes/ORD-002.md` |
 
 ### ORD-001 — detalle
 

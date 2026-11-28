@@ -10,13 +10,16 @@ namespace XhanniHaze.UI;
 internal sealed class EdgeTab : LayeredForm
 {
     private const int LeaveGraceMs = 120;
-    private const float GlowPerMs = 0.01125f; // antes: 0.18 por frame de 16 ms
 
     private readonly Timer _hideTimer = new();
     private readonly Timer _leaveTimer = new() { Interval = LeaveGraceMs };
-    private float _opacity = 0.42f;
-    private float _glow;
-    private float _glowTarget;
+    private ThemePalette _theme = ThemeService.ReadFromSystem();
+    private float _opacity = 0.72f;
+    private double _hoverProgress;
+    private double _hoverFrom;
+    private double _hoverTarget;
+    private long _hoverStartMs;
+    private bool _hoverAnimating;
 
     public event Action? Clicked;
 
@@ -25,10 +28,20 @@ internal sealed class EdgeTab : LayeredForm
 
     public EdgeTab()
     {
+        AccessibleName = "Abrir panel de Xhanni Haze";
+        AccessibleRole = AccessibleRole.PushButton;
         _hideTimer.Tick += (_, _) => BeginFadeOut();
         _leaveTimer.Tick += (_, _) => BeginFadeOut();
         Width = 160;
         Height = 16;
+        AnimationsEnabled = _theme.AnimationsEnabled;
+    }
+
+    public void ApplyTheme(ThemePalette theme)
+    {
+        _theme = theme;
+        AnimationsEnabled = theme.AnimationsEnabled;
+        if (Visible) Redraw();
     }
 
     public void Configure(int tabWidth, int tabHeight, double opacity, int hideAfterMs)
@@ -54,20 +67,20 @@ internal sealed class EdgeTab : LayeredForm
 
         if (!Visible)
         {
-            CaptureBackdrop(Bounds);
+            if (_theme.UseBlur) CaptureBackdrop(Bounds);
             RenderFrame();
-            ShowWithFade();
+            ShowWithFade(Motion.PanelOpenMs);
         }
         else if (reposition)
         {
             HideNow();
-            CaptureBackdrop(Bounds);
+            if (_theme.UseBlur) CaptureBackdrop(Bounds);
             RenderFrame();
-            ShowWithFade();
+            ShowWithFade(Motion.PanelOpenMs);
         }
         else
         {
-            FadeIn();
+            FadeIn(Motion.PanelOpenMs);
         }
 
         SetHover(true);
@@ -82,33 +95,51 @@ internal sealed class EdgeTab : LayeredForm
     {
         _hideTimer.Stop();
         _leaveTimer.Stop();
-        _glow = 0;
-        _glowTarget = 0;
+        _hoverProgress = 0;
+        _hoverTarget = 0;
+        _hoverAnimating = false;
         if (immediate) HideNow();
-        else FadeOut();
+        else FadeOut(durationMs: Motion.PanelCloseMs);
     }
 
     protected override void Draw(Graphics g, Size size)
     {
         // Radio = mitad de la altura: burbuja tipo cápsula con el mismo borde limpio.
         float radius = size.Height / 2f;
-        using GraphicsPath path = RoundedRectangle(
-            new RectangleF(0.5f, 0.5f, size.Width - 1f, size.Height - 1f), radius);
+        RectangleF rect = new(0.5f, 0.5f, size.Width - 1f, size.Height - 1f);
+        using GraphicsPath path = RoundedRectangle(rect, radius);
 
-        // Tinte casi neutro: el cristal sigue siendo frío pero ya no se lee azulado.
-        DrawGlass(g, size, radius, Color.FromArgb(140, 158, 176), 70, 10);
+        if (_theme.IsHighContrast)
+        {
+            using var bg = new SolidBrush(_theme.BackgroundOpaque);
+            using var border = RoundedBorderPen(_hoverProgress > 0.5 ? _theme.Accent : _theme.Border, 1.5f);
+            g.FillPath(bg, path);
+            g.DrawPath(border, path);
+        }
+        else if (_theme.UseBlur)
+        {
+            // Acrílico suave con tinte del tema al 72 %
+            DrawGlass(g, size, radius, _theme.BackgroundOpaque, 235, _theme.Background.A);
+            int overlayAlpha = ClampAlpha((int)Math.Round(_theme.Background.A * Math.Clamp(_opacity / 0.72f, 0.55f, 1.0f)));
+            using var fill = new SolidBrush(Color.FromArgb(overlayAlpha, _theme.BackgroundOpaque));
+            g.FillPath(fill, path);
 
-        int baseAlpha = (int)(_opacity * 255);
-        int fillAlpha = (int)(baseAlpha * 0.70f);
-        using LinearGradientBrush background = new(
-            new RectangleF(0, 0, size.Width, size.Height),
-            Color.FromArgb(fillAlpha, 24, 27, 32),
-            Color.FromArgb(fillAlpha, 11, 13, 16),
-            90f);
-        g.FillPath(background, path);
+            Color borderColor = _hoverProgress > 0.01
+                ? BlendColor(_theme.Border, _theme.Accent, (float)(_hoverProgress * 0.45))
+                : _theme.Border;
+            using var border = RoundedBorderPen(borderColor, 1f);
+            g.DrawPath(border, path);
+        }
+        else
+        {
+            // Sin transparencia: fondo sólido sin desenfoque
+            using var fill = new SolidBrush(_theme.BackgroundOpaque);
+            using var border = RoundedBorderPen(_theme.Border, 1f);
+            g.FillPath(fill, path);
+            g.DrawPath(border, path);
+        }
 
-        DrawGlow(g, path, baseAlpha);
-        DrawMark(g, size, baseAlpha);
+        DrawMark(g, size);
     }
 
     protected override void WndProc(ref Message m)
@@ -182,58 +213,72 @@ internal sealed class EdgeTab : LayeredForm
         _hideTimer.Stop();
         _leaveTimer.Stop();
         SetHover(false);
-        FadeOut();
+        FadeOut(durationMs: Motion.PanelCloseMs);
     }
 
     private void SetHover(bool hovering)
     {
-        float target = !ReactionsEnabled || !hovering ? 0f : 1f;
-        if (Math.Abs(target - _glowTarget) < 0.001f) return;
+        double target = !ReactionsEnabled || !hovering ? 0.0 : 1.0;
+        if (Math.Abs(target - _hoverTarget) < 0.001) return;
 
-        _glowTarget = target;
+        _hoverTarget = target;
+        if (!AnimationsEnabled)
+        {
+            _hoverProgress = target;
+            _hoverAnimating = false;
+            if (Visible) Redraw();
+            return;
+        }
+
+        _hoverFrom = _hoverProgress;
+        _hoverStartMs = Environment.TickCount64;
+        _hoverAnimating = true;
         RequestAnimation();
     }
 
     protected override bool OnAnimationFrame(double deltaMs)
     {
-        if (Math.Abs(_glow - _glowTarget) < 0.001f) return false;
+        if (!_hoverAnimating) return false;
 
-        float step = (float)Math.Min(deltaMs, 100.0) * GlowPerMs;
-        if (_glow < _glowTarget)
-            _glow = Math.Min(_glowTarget, _glow + step);
-        else
-            _glow = Math.Max(_glowTarget, _glow - step);
+        double t = Math.Clamp((Environment.TickCount64 - _hoverStartMs) / (double)Motion.LogoHoverMs, 0.0, 1.0);
+        double eased = Motion.EaseStandard(t);
+        _hoverProgress = _hoverFrom + (_hoverTarget - _hoverFrom) * eased;
 
         if (Visible) RenderFrame();
 
-        return Math.Abs(_glow - _glowTarget) >= 0.001f;
-    }
-
-    private void DrawGlow(Graphics g, GraphicsPath path, int baseAlpha)
-    {
-        float boost = 0.70f + _glow * 0.75f;
-        int outer = ClampAlpha((int)(8 * boost));
-        int middle = ClampAlpha((int)(16 * boost));
-        int inner = ClampAlpha((int)(Math.Max(24, baseAlpha * 0.18f) * boost));
-
-        using Pen outerPen = RoundedBorderPen(Color.FromArgb(outer, 140, 165, 190), 5f);
-        using Pen middlePen = RoundedBorderPen(Color.FromArgb(middle, 150, 175, 200), 3f);
-        using Pen innerPen = RoundedBorderPen(Color.FromArgb(inner, 175, 195, 215), 1f);
-
-        g.DrawPath(outerPen, path);
-        g.DrawPath(middlePen, path);
-        g.DrawPath(innerPen, path);
-    }
-
-    private void DrawMark(Graphics g, Size size, int baseAlpha)
-    {
-        int markAlpha = ClampAlpha((int)(baseAlpha * 0.55f + _glow * 30f));
-        using Pen mark = new(Color.FromArgb(markAlpha, 185, 192, 202), 1f)
+        if (t >= 1.0)
         {
-            LineJoin = LineJoin.Round
+            _hoverProgress = _hoverTarget;
+            _hoverAnimating = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    private void DrawMark(Graphics g, Size size)
+    {
+        Color markColor = _theme.IsHighContrast
+            ? _theme.TextPrimary
+            : BlendColor(_theme.TextSecondary, _theme.TextPrimary, (float)_hoverProgress);
+
+        using Pen mark = new(markColor, Math.Max(1.25f, size.Height / 12f))
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round
         };
-        int cy = size.Height / 2;
-        float half = Math.Min(12f, size.Width / 5f);
+        float cy = size.Height / 2f;
+        float half = Math.Min(14f, size.Width / 5f);
         g.DrawLine(mark, size.Width / 2f - half, cy, size.Width / 2f + half, cy);
+    }
+
+    private static Color BlendColor(Color a, Color b, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return Color.FromArgb(
+            ClampAlpha((int)Math.Round(a.A + (b.A - a.A) * t)),
+            ClampAlpha((int)Math.Round(a.R + (b.R - a.R) * t)),
+            ClampAlpha((int)Math.Round(a.G + (b.G - a.G) * t)),
+            ClampAlpha((int)Math.Round(a.B + (b.B - a.B) * t)));
     }
 }

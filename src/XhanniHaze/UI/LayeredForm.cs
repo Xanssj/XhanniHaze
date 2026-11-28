@@ -15,8 +15,7 @@ namespace XhanniHaze.UI;
 /// </summary>
 internal abstract class LayeredForm : Form
 {
-    private const int FadeDurationMs = 192; // antes: 12 frames a ~16 ms
-    private const int BlurDivisor = 8;      // blur suave mediante downscale/upscale
+    private const int BlurDivisor = 8; // blur suave mediante downscale/upscale
 
     private readonly Timer _animationTimer = new() { Interval = 16 };
 
@@ -33,6 +32,7 @@ internal abstract class LayeredForm : Form
     private double _frameAlpha = 1.0;
     private double _fadeFrom = 1.0;
     private double _fadeTo = 1.0;
+    private int _fadeDurationMs = Motion.PanelOpenMs;
     private long _fadeStartMs;
     private long _lastFrameMs;
     private bool _fading;
@@ -48,15 +48,25 @@ internal abstract class LayeredForm : Form
         _animationTimer.Tick += OnAnimationTick;
     }
 
-    protected override bool ShowWithoutActivation => true;
+    /// <summary>Si es true, la ventana puede recibir foco de teclado al mostrarse (p. ej. MenuPanel).</summary>
+    protected virtual bool ActivateOnShow => false;
+
+    /// <summary>Respeta SPI_GETCLIENTAREAANIMATION: si es false, todas las transiciones son instantáneas.</summary>
+    protected bool AnimationsEnabled { get; set; } = true;
+
+    /// <summary>Indica si el reloj de animación está activo.</summary>
+    internal bool IsAnimating => _animationTimer.Enabled;
+
+    protected override bool ShowWithoutActivation => !ActivateOnShow;
 
     protected override CreateParams CreateParams
     {
         get
         {
             CreateParams cp = base.CreateParams;
-            cp.ExStyle |= Win32.WS_EX_LAYERED | Win32.WS_EX_NOACTIVATE
-                       | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_TOPMOST;
+            cp.ExStyle |= Win32.WS_EX_LAYERED | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_TOPMOST;
+            if (!ActivateOnShow)
+                cp.ExStyle |= Win32.WS_EX_NOACTIVATE;
             return cp;
         }
     }
@@ -121,13 +131,8 @@ internal abstract class LayeredForm : Form
         try
         {
             using Graphics g = Graphics.FromImage(_buffer);
+            ConfigureGraphics(g);
             g.Clear(Color.Transparent);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.CompositingMode = CompositingMode.SourceOver;
-            g.CompositingQuality = CompositingQuality.HighQuality;
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
 
             Draw(g, new Size(width, height));
             Premultiply(_buffer);
@@ -139,34 +144,65 @@ internal abstract class LayeredForm : Form
         }
     }
 
+    protected static void ConfigureGraphics(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        g.CompositingMode = CompositingMode.SourceOver;
+        g.CompositingQuality = CompositingQuality.HighQuality;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+    }
+
     /// <summary>Muestra la ventana con alpha 0 y la desvanece hacia su opacidad real.</summary>
-    protected void ShowWithFade()
+    protected void ShowWithFade(int durationMs = Motion.PanelOpenMs)
     {
         StopAnimation();
         Show();
-        StartFade(0.0, 1.0, null);
+        if (ActivateOnShow) Activate();
+        if (!AnimationsEnabled || durationMs <= 0)
+        {
+            _fading = false;
+            _frameAlpha = 1.0;
+            Present();
+            return;
+        }
+        StartFade(0.0, 1.0, durationMs, null);
     }
 
     /// <summary>Reanima un fade en curso hacia la opacidad completa sin empezar desde cero.</summary>
-    protected void FadeIn()
+    protected void FadeIn(int durationMs = Motion.PanelOpenMs)
     {
         if (!Visible)
         {
-            ShowWithFade();
+            ShowWithFade(durationMs);
             return;
         }
-        StartFade(_frameAlpha, 1.0, null);
+        if (!AnimationsEnabled || durationMs <= 0)
+        {
+            _fading = false;
+            _frameAlpha = 1.0;
+            Present();
+            return;
+        }
+        StartFade(_frameAlpha, 1.0, durationMs, null);
     }
 
     /// <summary>Desvanece la ventana con el alpha actual y la oculta al terminar.</summary>
-    protected void FadeOut(Action? onHidden = null)
+    protected void FadeOut(Action? onHidden = null, int durationMs = Motion.PanelCloseMs)
     {
         if (!Visible)
         {
             onHidden?.Invoke();
             return;
         }
-        StartFade(_frameAlpha, 0.0, onHidden);
+        if (!AnimationsEnabled || durationMs <= 0)
+        {
+            HideNow();
+            onHidden?.Invoke();
+            return;
+        }
+        StartFade(_frameAlpha, 0.0, durationMs, onHidden);
     }
 
     /// <summary>Oculta sin animación: suspensión, pantalla completa o salida.</summary>
@@ -185,14 +221,21 @@ internal abstract class LayeredForm : Form
         if (!_animationTimer.Enabled) StartAnimation();
     }
 
+    /// <summary>Establece la opacidad global de presentación (usado por animaciones personalizadas).</summary>
+    protected void SetFrameAlpha(double alpha)
+    {
+        _frameAlpha = Math.Clamp(alpha, 0.0, 1.0);
+    }
+
     /// <summary>Devuelve true mientras la clase derivada tenga animación pendiente.</summary>
     protected virtual bool OnAnimationFrame(double deltaMs) => false;
 
-    private void StartFade(double from, double to, Action? after)
+    private void StartFade(double from, double to, int durationMs, Action? after)
     {
         StopAnimation();
         _fadeFrom = from;
         _fadeTo = to;
+        _fadeDurationMs = Math.Max(1, durationMs);
         _fadeStartMs = Environment.TickCount64;
         _frameAlpha = from;
         _fading = true;
@@ -207,7 +250,7 @@ internal abstract class LayeredForm : Form
         _animationTimer.Start();
     }
 
-    private void StopAnimation() => _animationTimer.Stop();
+    protected void StopAnimation() => _animationTimer.Stop();
 
     private void UpdateFrameInterval()
     {
@@ -260,32 +303,70 @@ internal abstract class LayeredForm : Form
         }
         catch
         {
-            // Sin fondo cristalino se mantiene el acabado oscuro normal.
+            // Sin fondo cristalino se mantiene el acabado normal.
         }
     }
 
     /// <summary>Cristal suave recortado con la misma curva anti-aliased que la ventana.</summary>
     protected void DrawGlass(Graphics g, Size size, float radius, Color tint,
         int backdropAlpha, int tintAlpha)
-    {
-        if (_backdrop == null || size.Width <= 0 || size.Height <= 0) return;
+        => DrawGlass(g, new RectangleF(0, 0, size.Width, size.Height), radius, tint, backdropAlpha, tintAlpha);
 
-        EnsureMask(size, radius);
+    /// <summary>Cristal suave recortado a un sub-rectángulo dentro de la ventana layered.</summary>
+    protected void DrawGlass(Graphics g, RectangleF targetRect, float radius, Color tint,
+        int backdropAlpha, int tintAlpha)
+    {
+        int w = (int)Math.Ceiling(targetRect.Width);
+        int h = (int)Math.Ceiling(targetRect.Height);
+        if (_backdrop == null || w <= 0 || h <= 0) return;
+
+        EnsureMask(new Size(w, h), radius);
         if (_mask == null) return;
 
-        using Bitmap glass = new(size.Width, size.Height, PixelFormat.Format32bppArgb);
+        using Bitmap glass = new(w, h, PixelFormat.Format32bppArgb);
         using (Graphics gg = Graphics.FromImage(glass))
         {
             gg.InterpolationMode = InterpolationMode.HighQualityBicubic;
             gg.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            gg.DrawImage(_backdrop, new Rectangle(0, 0, size.Width, size.Height));
+            RectangleF srcRect = new(
+                Math.Clamp(targetRect.X, 0, Math.Max(0, _backdrop.Width - 1)),
+                Math.Clamp(targetRect.Y, 0, Math.Max(0, _backdrop.Height - 1)),
+                Math.Min(targetRect.Width, _backdrop.Width),
+                Math.Min(targetRect.Height, _backdrop.Height));
+            gg.DrawImage(_backdrop, new RectangleF(0, 0, w, h), srcRect, GraphicsUnit.Pixel);
 
-            using SolidBrush tintBrush = new(Color.FromArgb(tintAlpha, tint.R, tint.G, tint.B));
-            gg.FillRectangle(tintBrush, new Rectangle(0, 0, size.Width, size.Height));
+            using SolidBrush tintBrush = new(Color.FromArgb(ClampAlpha(tintAlpha), tint.R, tint.G, tint.B));
+            gg.FillRectangle(tintBrush, new Rectangle(0, 0, w, h));
         }
 
-        ApplyAlphaMask(glass, _mask, backdropAlpha);
-        g.DrawImage(glass, 0, 0, size.Width, size.Height);
+        ApplyAlphaMask(glass, _mask, ClampAlpha(backdropAlpha));
+        g.DrawImage(glass, targetRect.X, targetRect.Y, w, h);
+    }
+
+    /// <summary>Dibuja una sombra suave estilo --shadow-float debajo de un panel redondeado.</summary>
+    protected static void DrawSoftShadow(Graphics g, RectangleF panelRect, float radius, Color shadowColor, float scale)
+    {
+        if (shadowColor.A == 0) return;
+
+        const int layers = 6;
+        for (int i = layers; i >= 1; i--)
+        {
+            float t = i / (float)layers;
+            float spread = i * 2.2f * scale;
+            float offsetY = (2.0f + i * 1.4f) * scale;
+            int alpha = ClampAlpha((int)Math.Round(shadowColor.A * (1.0f - t * 0.78f) / layers * 1.35f));
+            if (alpha <= 0) continue;
+
+            RectangleF r = new(
+                panelRect.X - spread * 0.65f,
+                panelRect.Y + offsetY - spread * 0.25f,
+                panelRect.Width + spread * 1.3f,
+                panelRect.Height + spread * 0.85f);
+
+            using GraphicsPath path = RoundedRectangle(r, radius + spread * 0.5f);
+            using SolidBrush brush = new(Color.FromArgb(alpha, shadowColor.R, shadowColor.G, shadowColor.B));
+            g.FillPath(brush, path);
+        }
     }
 
     /// <summary>Path redondeado sin picos: coordenadas float y arcos continuos.</summary>
@@ -294,6 +375,11 @@ internal abstract class LayeredForm : Form
         var path = new GraphicsPath();
         float d = Math.Min(r.Width, r.Height);
         radius = Math.Clamp(radius, 0f, d / 2f);
+        if (radius <= 0.01f)
+        {
+            path.AddRectangle(r);
+            return path;
+        }
         float diameter = radius * 2f;
         path.AddArc(r.X, r.Y, diameter, diameter, 180f, 90f);
         path.AddArc(r.Right - diameter, r.Y, diameter, diameter, 270f, 90f);
@@ -344,8 +430,8 @@ internal abstract class LayeredForm : Form
             }
             else
             {
-                double t = Math.Clamp((now - _fadeStartMs) / (double)FadeDurationMs, 0.0, 1.0);
-                double eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+                double t = Math.Clamp((now - _fadeStartMs) / (double)_fadeDurationMs, 0.0, 1.0);
+                double eased = Motion.EaseStandard(t);
                 _frameAlpha = _fadeFrom + (_fadeTo - _fadeFrom) * eased;
                 needsPresent = true;
 
@@ -365,8 +451,9 @@ internal abstract class LayeredForm : Form
             }
         }
 
-        keepAlive |= OnAnimationFrame(deltaMs);
-        needsPresent |= keepAlive;
+        bool childAnimating = OnAnimationFrame(deltaMs);
+        keepAlive |= childAnimating;
+        needsPresent |= childAnimating;
 
         // Una sola presentación por frame, alineada con DWM mientras haya animación.
         if (needsPresent && Visible && _sourceBitmap != IntPtr.Zero)
@@ -375,7 +462,7 @@ internal abstract class LayeredForm : Form
         if (!keepAlive) StopAnimation();
     }
 
-    private void Present(bool synchronize = false)
+    protected void Present(bool synchronize = false)
     {
         if (IsDisposed || !IsHandleCreated || _sourceBitmap == IntPtr.Zero || _sourceDc == IntPtr.Zero)
             return;
