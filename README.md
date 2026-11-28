@@ -13,6 +13,10 @@ que hay realmente en él** en una cuadrícula compacta de iconos, que aparece de
 - **Cero desperdicio en pantalla completa:** si la ventana activa cubre el monitor (juego exclusivo, *borderless*, F11), se desinstala el hook del ratón, se ocultan y liberan las ventanas y se detiene todo dibujo. Quedan solo un `WinEvent` y un timer de 750 ms para detectar la salida.
 - **Arranque silencioso:** sin ventanas al iniciar sesión; solo el icono de bandeja (oculto en pantalla completa si se configura).
 
+## Descargar
+
+Baja el `.exe` de la última versión en [Releases](https://github.com/Xanssj/XhanniHaze/releases/latest) y ejecútalo: no necesita instalación. Cada versión trae `SHA256SUMS.txt` para verificar el archivo.
+
 ## Requisitos
 
 - Windows 10/11 (x64).

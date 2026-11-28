@@ -1,0 +1,42 @@
+name: Publicar versión
+
+# Se dispara al subir un tag vX.Y.Z. Crea la release como BORRADOR: el dueño la revisa y la publica.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Probar
+        run: |
+          dotnet build XhanniHaze.sln -c Release -warnaserror
+          dotnet test XhanniHaze.sln -c Release --no-build
+      - name: Compilar el ejecutable
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          $csproj = [xml](Get-Content src/XhanniHaze/XhanniHaze.csproj)
+          $projVer = $csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          if ($projVer -ne $ver) { throw "El tag $tag no coincide con <Version>$projVer</Version> del csproj" }
+          dotnet publish src/XhanniHaze/XhanniHaze.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item out/XhanniHaze.exe "dist/XhanniHaze-$ver-win-x64.exe"
+          Copy-Item config.example.json dist/
+          Get-ChildItem dist -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content dist/SHA256SUMS.txt
+      - name: Crear la release en borrador
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release create $tag (Get-ChildItem dist -File).FullName --draft --title "Xhanni Haze $tag" --notes "Novedades en [CHANGELOG.md](CHANGELOG.md). Requiere Windows 10/11 x64 y el .NET 8 Desktop Runtime."

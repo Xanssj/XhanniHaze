@@ -34,6 +34,7 @@ Dueño (Board)
 - **Commits y push:** antes de cada `git commit` o `git push`, el `ceo` pide luz verde a Claude en [.agents/company/APROBACIONES.md](.agents/company/APROBACIONES.md) y espera el `aprobado`.
 - **Publicar** (crear el repo en GitHub, `git push` a un remoto público, tags, releases, subir binarios): además de Claude, necesita el OK del dueño. El primer push público también necesita el permiso del co-CEO, autor del código original.
 - **Ningún agente escribe en nombre de Claude** ni cambia el estado de una aprobación.
+- **Sin cupo de Claude (decisión del dueño, 2026-11-28):** mientras Claude no tenga cupo, el dueño aprueba directo en el chat de Antigravity. El `ceo` copia la frase exacta del dueño en la nota de la solicitud y firma **"aprobado (dueño, fecha)"**, nunca como Claude. Igual corre la compuerta de calidad antes de pedirla. Claude revisa esas aprobaciones cuando vuelva.
 
 ## Compuerta de calidad (antes de declarar listo)
 

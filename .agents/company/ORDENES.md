@@ -17,6 +17,8 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | :--- | :--- | :--- | :--- |
 | ORD-001 | hecha | **Base del repo: nombre, 2 bugs, licencia y pruebas.** Detalle abajo. Sin remoto ni push. | `docs/reportes/ORD-001.md` |
 | ORD-002 | hecha (terminada por Claude: logo vectorial sin fondo, panel que se ajusta al buscar, contraste del acento claro #0066CC) | **Diseño estilo Apple, logo con búsqueda y animaciones fluidas.** Detalle abajo. Antes de empezar, haz el commit de APR-001 (ya aprobado). Sin remoto ni push. | `docs/reportes/ORD-002.md` |
+| ORD-003 | pendiente | **Decoración navideña.** Detalle abajo. Va **después** de ORD-004 y sale como **1.1.0**: sube `<Version>` a 1.1.0, agrega la entrada en `CHANGELOG.md`, commit y push con APR, y tag `v1.1.0` + publicar el borrador solo con el OK del dueño (mismos pasos 5 a 7 de ORD-004). Idealmente publicada la primera semana de diciembre. | `docs/reportes/ORD-003.md` |
+| ORD-004 | pendiente | **Publicar Xhanni Haze 1.0.0 en GitHub (open source).** Detalle abajo. Va **antes** de ORD-003. Necesita el OK del dueño y el permiso del co-CEO. | `docs/reportes/ORD-004.md` |
 
 ### ORD-001 — detalle
 
@@ -107,3 +109,44 @@ Las reglas de diseño de Apple (HIG) se aplican como principios, traducidos a Wi
 - Pide el commit en APROBACIONES.md (APR-002).
 
 **Fuera de alcance:** funciones nuevas fuera del buscador, cambiar de WinForms a otra tecnología sin preguntar, instalador y publicar.
+
+### ORD-003 — detalle
+
+Sigue las reglas comunes de `D:\XhanniStudios\navidad-2026.md`. En Xhanni Haze:
+
+- **Burbuja superior:** una fila de 5 a 7 luces de 3 px (dorado `#E8B04B` y menta `#8FE3C3` alternados) dentro de la burbuja, con parpadeo lento y desfasado.
+- **Panel:** a lo sumo 20 copos de 2 a 3 px, blancos al 35 % o menos, cayendo lento detrás de los iconos. Solo mientras el panel está abierto; cerrado, cero CPU.
+- **Bandeja:** opción "Decoración navideña" con check, que se guarda en `config.json` (`seasonalDecor`, por defecto `true`).
+- **Fechas:** encendida del 1 de diciembre al 6 de enero. La lógica va en una función pura con prueba (30/11 apagada; 1/12 y 6/1 encendida; 7/1 apagada).
+- **Accesibilidad:** con las animaciones de Windows apagadas, luces fijas y sin nieve. En alto contraste, sin decoración.
+- **Rendimiento (lo más importante):** la nieve no puede volver a hacer lento el hover. Dibuja los copos en el mismo frame (sin un segundo temporizador) y a 30 fps como máximo. Si el panel ya está quieto, no redibujes el fondo en caché (`_chromeCache`) por la nieve.
+- **Cierre:** compuerta de calidad, capturas con y sin decoración en el informe, y APR-003 para el commit.
+
+### ORD-004 — detalle
+
+Claude dejó el código listo: rediseño estilo Spotlight, render optimizado, 75 pruebas, README, `LICENSE` (GPLv3), `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md` y dos workflows (`build.yml` prueba cada push; `release.yml` compila el `.exe` al subir un tag y crea la release **en borrador**).
+
+**Antes de empezar (obligatorio):**
+1. El dueño confirma en el chat que **probó la app** y que se siente fluida.
+2. El dueño confirma que el **co-CEO dio permiso** para publicar su código como open source GPLv3.
+3. Anota las dos frases del dueño en APROBACIONES.md (APR-004, "aprobado (dueño, fecha)"). Sin eso, no sigas.
+
+**Pasos:**
+1. Compuerta de calidad: `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 y 0) y `dotnet test XhanniHaze.sln -c Release` en verde. Revisa `git status`: nada de `bin/`, `obj/` ni `docs/reportes/assets/`.
+2. Revisa que no se cuelen datos privados: `git grep -nIiE "gmail|Users\xan|password|token"` sin resultados reales.
+3. Crea el repo y súbelo (la cuenta `Xanssj` ya está conectada en `gh`):
+   ```powershell
+   gh repo create Xanssj/XhanniHaze --public --source . --remote origin --description "Utilidad liviana para Windows: los iconos de tu escritorio en un panel con buscador. Gratis y open source (GPLv3)." --push
+   ```
+4. Espera a que el workflow "Compilar y probar" termine en verde (`gh run list --limit 3`). Si falla, arréglalo antes de seguir.
+5. Tag de la versión (el workflow comprueba que coincida con `<Version>1.0.0</Version>`):
+   ```powershell
+   git tag -a v1.0.0 -m "Xhanni Haze 1.0.0"
+   git push origin v1.0.0
+   ```
+6. Espera el workflow "Publicar versión". Revisa el borrador con `gh release view v1.0.0`: tiene que tener `XhanniHaze-1.0.0-win-x64.exe`, `config.example.json` y `SHA256SUMS.txt`.
+7. **Publicar el borrador solo con un OK final del dueño:** `gh release edit v1.0.0 --draft=false`.
+8. Temas del repo: `gh repo edit Xanssj/XhanniHaze --add-topic windows,desktop,dotnet,winforms,open-source`.
+9. Informe `docs/reportes/ORD-004.md` con los links (repo, release, runs de Actions) y ORD-004 marcada `hecha`.
+
+**Después (sugerido, no parte de esta orden):** agregar Xhanni Haze al menú "Apps" de la web (`allmighty/Web/assets/js/apps-menu.js`); eso lo decide el dueño.
