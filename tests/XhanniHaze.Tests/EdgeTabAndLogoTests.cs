@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Reflection;
+using System.Windows.Forms;
 using XhanniHaze.Model;
 using XhanniHaze.UI;
 using Timer = System.Windows.Forms.Timer;
@@ -9,6 +10,7 @@ namespace XhanniHaze.Tests;
 public sealed class EdgeTabAndLogoTests
 {
     private static readonly BindingFlags NonPublicInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly BindingFlags NonPublicStatic = BindingFlags.Static | BindingFlags.NonPublic;
 
     private static List<MenuItemModel> CreateSampleItems() => new()
     {
@@ -86,10 +88,53 @@ public sealed class EdgeTabAndLogoTests
         return count;
     }
 
+    private static Rectangle GetVisorRegion(EdgeTab tab, Size bitmapSize)
+    {
+        MethodInfo bodyMethod = typeof(EdgeTab).GetMethod("MascotBodyRect", NonPublicInstance)!;
+        MethodInfo visorMethod = typeof(EdgeTab).GetMethod("VisorRect", NonPublicStatic)!;
+        var bodyRect = (RectangleF)bodyMethod.Invoke(tab, new object[] { bitmapSize, 0f })!;
+        var visorRect = (RectangleF)visorMethod.Invoke(null, new object[] { bodyRect })!;
+        return Rectangle.Round(visorRect);
+    }
+
     [Fact]
     public void Motion_SiriPulseMs_IsWithinExpectedRange()
     {
         Assert.InRange(Motion.SiriPulseMs, 220, 280);
+    }
+
+    [Fact]
+    public void EdgeTab_AccessibleName_MatchesExpectedLabel()
+    {
+        using var tab = new EdgeTab();
+        Assert.Equal("Abrir panel de Xhanni Haze", tab.AccessibleName);
+        Assert.Equal(AccessibleRole.PushButton, tab.AccessibleRole);
+    }
+
+    [Theory]
+    [InlineData("dark")]
+    [InlineData("light")]
+    public void EdgeTab_RenderPreview_EyeTracking_ChangesVisorPixelsBetweenLeftAndRight(string mode)
+    {
+        ThemePalette theme = CreateTheme(mode);
+        using var tab = new EdgeTab();
+        tab.Configure(160, 16, 0.72, 2000, scale: 1f);
+
+        using Bitmap lookLeft = tab.RenderPreview(theme, hover: true, siriPulseProgress: 0.0, lookX: -1.0);
+        using Bitmap lookRight = tab.RenderPreview(theme, hover: true, siriPulseProgress: 0.0, lookX: 1.0);
+
+        Assert.Equal(lookLeft.Size, lookRight.Size);
+        Assert.True(CountNonEmptyPixels(lookLeft) > 500);
+        Assert.True(CountNonEmptyPixels(lookRight) > 500);
+
+        Rectangle visorRegion = GetVisorRegion(tab, lookLeft.Size);
+        Assert.True(visorRegion.Width > 0 && visorRegion.Height > 0);
+        Assert.True(CountNonEmptyPixels(lookLeft, visorRegion) > 100);
+        Assert.True(CountNonEmptyPixels(lookRight, visorRegion) > 100);
+
+        int visorDiff = CountDifferentPixels(lookLeft, lookRight, visorRegion);
+        Assert.True(visorDiff > 30,
+            $"Seguimiento ocular en modo '{mode}' debe cambiar los píxeles del visor facial entre lookX=-1.0 y lookX=+1.0 (diff={visorDiff}).");
     }
 
     [Theory]

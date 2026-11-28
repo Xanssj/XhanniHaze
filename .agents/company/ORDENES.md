@@ -21,6 +21,7 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-004 | pendiente | **Publicar Xhanni Haze 1.0.0 en GitHub (open source).** Detalle abajo. Va **antes** de ORD-003. Necesita el OK del dueño y el permiso del co-CEO. | `docs/reportes/ORD-004.md` |
 | ORD-005 | hecha | **Ventana de Ajustes (sin tocar config.json) y pulido de diseño estilo Apple.** Detalle abajo. Va **antes** de ORD-004: se publica la 1.0.0 con esto incluido. | `docs/reportes/ORD-005.md` |
 | ORD-006 | hecha | **Logo Xhanni Studios en la lupa + burbuja superior Liquid Glass con efecto Siri al presionar.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-006.md` |
+| ORD-007 | hecha | **Mascota / agente de Xhanni Studios en el borde superior (reemplaza la barrita).** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-007.md` |
 
 ### ORD-001 — detalle
 
@@ -226,3 +227,28 @@ Pedido del dueño (2026-11-28): (1) que en el botón de la esquina superior izqu
 - `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias) y `dotnet test XhanniHaze.sln -c Release` en verde (incluyendo prueba de `RenderPreview` de `EdgeTab` en reposo, hover y pulso Siri en claro/oscuro, y de `MenuPanel` con logo en reposo y lupa en hover).
 - Capturas en `docs/reportes/assets/` (logo en panel, burbuja Liquid Glass y pulso Siri) y reporte en `docs/reportes/ORD-006.md`.
 - Abrir **`APR-006`** en `APROBACIONES.md` y pedir el OK al dueño antes del commit (sin push).
+
+### ORD-007 — detalle
+
+Pedido del dueño (2026-11-28): reemplazar la barrita superior de `EdgeTab.cs` por una **mascota / agente propio de Xhanni Studios** que se asoma desde el borde superior de la pantalla cuando acercas el cursor, con diseño minimalista de alta gama (estilo Apple / Astro Bot / EVE).
+
+**1. Diseño de la mascota-agente de Xhanni Studios (`UI/EdgeTab.cs`)** (`core`)
+- **Silueta y proporciones (100 % vectorial GDI+ nítido con `AntiAlias`, sin bitmaps borrosos):**
+  - Tamaño compacto y elegante: cápsula/cabeza flotante redondeada de unos **56 × 42 DIP** (con margen exterior para sombra y aura Siri sin recorte, pegada/asomándose desde el borde superior).
+  - **Cuerpo:** cápsula suave estilo cerámica/vidrio Liquid Glass (en oscuro: `#1C1C1E` con reflejo especular superior y borde fino 1 px; en claro: `#F5F5F7` con sombra suave y borde sutil; en alto contraste: colores del sistema).
+  - **Visor facial interno:** óvalo/píldora oscura redondeada (`#0D0F14`) dentro del cuerpo con brillo de cristal muy sutil.
+  - **Ojos expresivos:** dos ojitos luminosos redondeados en **menta de marca `#8FE3C3`** (con brillo suave) que le dan vida e identidad instantánea.
+  - **Sello Xhanni Studios:** un micro-detalle de marca sutil en la parte superior/frente o como antenita/punto luminoso en `#8FE3C3` / `#2997FF` (sin sobrecargar).
+- **Micro-interacciones fluidas (respetando `Motion.EaseStandard` y `SPI_GETCLIENTAREAANIMATION`):**
+  1. **Asomarse (entrada):** al acercar el mouse al borde superior, la mascota **baja asomándose suavemente desde el borde superior** (`offsetY` de `-18 DIP` a `0`) con desvanecimiento limpio (`220 ms`). Al ocultarse, vuelve a esconderse hacia arriba (`160 ms`).
+  2. **Hover (viva):** al pasar el cursor encima, los ojos **miran suavemente hacia la posición X del cursor** (desplazamiento sutil de ±2–3 px) y sonríen/se arquean levemente o intensifican su brillo menta, con un pequeño halo exterior.
+  3. **Clic (efecto Siri / Apple Intelligence):** al hacer clic, los ojos hacen un **guiño/destello alegre** y un **halo iridiscente estilo Siri** (`#2997FF`, `#8FE3C3`, `#9D7BFF` + destello blanco) envuelve la silueta (`220–260 ms`) mientras abre el panel de Xhanni Haze al instante.
+- **Compatibilidad y rendimiento (invariante 6):**
+  - Mantiene `HideTabAfterMs` (configurable desde Ajustes), `AccessibleName = "Abrir panel de Xhanni Haze"` y todo el flujo de `MouseEdgeHook` y `AppContext`.
+  - Si `!AnimationsEnabled` o Alto Contraste: aparece/desaparece sin animaciones ni halo.
+  - Cuando la mascota está oculta o la app suspendida: **0 timers corriendo y 0 % CPU**.
+
+**2. Pruebas y cierre** (`qa` + `ceo`)
+- `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias) y `dotnet test XhanniHaze.sln -c Release` en verde (actualizar `EdgeTabAndLogoTests.cs` con `RenderPreview` de la mascota en reposo, hover mirando, pulso Siri, claro y oscuro).
+- Capturas reales en `docs/reportes/assets/` (`ord007-mascota-oscuro.png`, `ord007-mascota-claro.png`, `ord007-mascota-siri.png`) mostradas al dueño en el informe `docs/reportes/ORD-007.md`.
+- Abrir **`APR-007`** en `APROBACIONES.md` y pedir el OK al dueño antes del commit (sin push).

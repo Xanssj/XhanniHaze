@@ -22,6 +22,7 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
 | APR-001 | aprobado | Primer commit local en `main` (base del repo Xhanni Haze, `ORD-001`, sin remoto ni push). | Aprobado *(Claude, 2026-11-27)*. En mi corrida: build Release **0 errores y 0 advertencias**, `dotnet test` **44/44**. Revisé `Launcher` (sin `cmd /c`; `.ps1` con `ArgumentList`; el resto con ShellExecute), `ConfigService` (handle creado en el constructor), `StartupService` (limpia las entradas `CleanDesk`) y que no haya red, `runas` ni `bin/` ni `obj/` en el commit (34 archivos). Commit con el mensaje propuesto, **sin remoto y sin push**. La prueba manual en el escritorio la hace el dueño. |
 | APR-005 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-005` (Ventana de Ajustes estilo Apple, menú de bandeja simplificado y pulido del panel con nombres de 2 líneas). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-005 (sin push) y cierra ORD-005 como hecha."* |
 | APR-006 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-006` (Logo vectorial Xhanni Studios → lupa en panel + burbuja superior Liquid Glass con pulso Siri). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-006 (sin push) y cierra ORD-006 como hecha."* |
+| APR-007 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-007` (Mascota / agente vectorial de Xhanni Studios en el borde superior con seguimiento ocular y pulso Siri). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-007 (sin push) y cierra ORD-007 como hecha."* |
 
 ### APR-001 — detalle
 
@@ -94,3 +95,22 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
   - Auditoría de seguridad y rendimiento (`qa`): 6/6 invariantes de `AGENTS.md` cumplidos (0 timers y 0 % CPU al ocultar/suspender; respeta `SPI_GETCLIENTAREAANIMATION` y Alto Contraste).
   - Capturas generadas y revisadas visualmente en `docs/reportes/assets/ord006-*.png` (ignoradas por `.gitignore`).
 - **Riesgos:** Bajo. El pulso Siri dura 250 ms usando el timer único compartido de `LayeredForm`, no bloquea la apertura del panel y se desactiva automáticamente si Windows tiene apagadas las animaciones o activado el Alto Contraste.
+
+### APR-007 — detalle
+
+- **Qué:** `git commit` local en `main` (sin push).
+  - Mensaje propuesto: `feat(ui): replace top edge bar with Xhanni Studios mascot agent and eye tracking (ORD-007)`
+- **Archivos (`git status --short`):**
+  - `M .agents/company/APROBACIONES.md`
+  - `M .agents/company/ORDENES.md`
+  - `M src/XhanniHaze/Input/MouseEdgeHook.cs`
+  - `M src/XhanniHaze/UI/EdgeTab.cs`
+  - `M tests/XhanniHaze.Tests/EdgeTabAndLogoTests.cs`
+  - `A docs/reportes/ORD-007.md`
+- **Por qué:** `ORD-007` — Reemplazar la barrita superior de `EdgeTab.cs` por la mascota / agente vectorial de Xhanni Studios (56 × 42 DIP, cuerpo Liquid Glass claro/oscuro, visor OLED, ojos menta con seguimiento ocular en hover, entrada deslizándose desde el borde superior y pulso Siri con guiño al presionar).
+- **Verificación:**
+  - `dotnet build XhanniHaze.sln -c Release -warnaserror`: **0 errores, 0 advertencias**.
+  - `dotnet test XhanniHaze.sln -c Release --no-build`: **112/112 PASS** (`0` fallos, +3 pruebas nuevas de seguimiento ocular y `AccessibleName`).
+  - Auditoría de seguridad y rendimiento (`qa`): 6/6 invariantes de `AGENTS.md` cumplidos (`MouseEdgeHook` O(1), 0 timers / 0 % CPU al ocultar o suspender, respeta `!AnimationsEnabled` y Alto Contraste).
+  - Capturas generadas y verificadas visualmente en `docs/reportes/assets/ord007-mascota-{oscuro,claro,siri}.png` (ignoradas por `.gitignore`).
+- **Riesgos:** Bajo. Conserva `HideTabAfterMs`, `HitBounds`, `CapsuleBottomOffset` y degradación limpia en Alto Contraste y sin animaciones.
