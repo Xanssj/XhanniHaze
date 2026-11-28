@@ -457,12 +457,21 @@ internal sealed class MenuPanel : LayeredForm
 
         if (m.Msg == (int)Win32.WM_APP_MENU_MOVE)
         {
+            if (_dragging)
+            {
+                Point c = Cursor.Position;
+                Location = new Point(_dragStartLocation.X + c.X - _dragStartCursor.X,
+                                     _dragStartLocation.Y + c.Y - _dragStartCursor.Y);
+                Present();
+                return;
+            }
             SetHover(ClientPoint(m));
             return;
         }
 
         if (m.Msg == (int)Win32.WM_APP_MENU_LEAVE)
         {
+            if (_dragging) return;
             ClearHover();
             return;
         }
@@ -636,6 +645,7 @@ internal sealed class MenuPanel : LayeredForm
 
     private void ResetInteractiveState()
     {
+        _dragging = false;
         _hover = -1;
         _pressed = -1;
         _focusedIndex = -1;
@@ -875,6 +885,7 @@ internal sealed class MenuPanel : LayeredForm
 
         string text = hit.Kind switch
         {
+            RegionKind.LogoSearch => "Buscar (Ctrl+F)",
             RegionKind.ToggleDesktop => DesktopToggleTooltip(),
             RegionKind.Close => "Cerrar",
             _ => string.Empty
@@ -920,7 +931,12 @@ internal sealed class MenuPanel : LayeredForm
         HotRegion? region = HitTest(location);
         if (region == null)
         {
+            // Zona vacía del panel: arrastrar para moverlo (vuelve a su sitio al reabrir).
             _pressed = -1;
+            _dragging = true;
+            _dragStartCursor = Cursor.Position;
+            _dragStartLocation = Location;
+            HideTooltip();
             return;
         }
 
@@ -938,6 +954,12 @@ internal sealed class MenuPanel : LayeredForm
 
     private void HandlePointerUp(Point location)
     {
+        if (_dragging)
+        {
+            _dragging = false;
+            return;
+        }
+
         int wasPressed = _pressed;
         _pressed = -1;
         if (wasPressed != -1) Redraw();
@@ -1121,6 +1143,9 @@ internal sealed class MenuPanel : LayeredForm
         }
     }
 
+    private bool _dragging;
+    private Point _dragStartCursor;
+    private Point _dragStartLocation;
     private Bitmap? _chromeCache;
     private string? _chromeKey;
 
@@ -1168,9 +1193,19 @@ internal sealed class MenuPanel : LayeredForm
         Rectangle toggleRect = new(toggleX, controlY, m.Control, m.Control);
         Rectangle closeRect = new(closeX, controlY, m.Control, m.Control);
 
-        // Rediseño: el buscador siempre visible (estilo Spotlight) es la firma del panel.
+        // Pedido del dueño: solo la lupa; al presionarla se expande el campo de búsqueda (250 ms).
         int maxSearchW = Math.Max(m.Control, toggleX - m.Gap * 2 - leftX);
-        DrawSearchBox(g, new Rectangle(leftX, controlY, maxSearchW, m.Control), panelAlpha);
+        if (_searchExpandProgress > 0.01)
+        {
+            int w = (int)Math.Round(m.Control + (maxSearchW - m.Control) * _searchExpandProgress);
+            DrawSearchBox(g, new Rectangle(leftX, controlY, w, m.Control), panelAlpha);
+        }
+        else
+        {
+            Rectangle lupa = new(leftX, controlY, m.Control, m.Control);
+            DrawHeaderButtonBackground(g, lupa, _hover == HoverLogo, _pressed == HoverLogo, panelAlpha);
+            DrawSearchGlyph(g, lupa, ApplyAlpha(_hover == HoverLogo ? _theme.TextPrimary : _theme.TextSecondary, panelAlpha));
+        }
 
         // Botón ojo (ocultar/mostrar iconos)
         DrawHeaderButtonBackground(g, toggleRect, _hover == HoverToggle, _pressed == HoverToggle, panelAlpha);
@@ -1223,9 +1258,9 @@ internal sealed class MenuPanel : LayeredForm
         Rectangle glyphRect = new(bounds.X, bounds.Y, Math.Min(iconArea, bounds.Width), bounds.Height);
         DrawSearchGlyph(g, glyphRect, ApplyAlpha(_theme.TextSecondary, panelAlpha));
 
-        if (bounds.Width < S(64)) return;
+        if (_searchExpandProgress < 0.35 || bounds.Width < S(64)) return;
 
-        double textAlpha = panelAlpha;
+        double textAlpha = Math.Clamp((_searchExpandProgress - 0.35) / 0.65, 0.0, 1.0) * panelAlpha;
         RectangleF textRect = new(
             bounds.X + iconArea,
             bounds.Y,
@@ -1413,7 +1448,7 @@ internal sealed class MenuPanel : LayeredForm
         {
             _regions.Add(new HotRegion
             {
-                Bounds = new Rectangle(leftX, controlY, Math.Max(m.Control, toggleX - m.Gap * 2 - leftX), m.Control),
+                Bounds = new Rectangle(leftX, controlY, m.Control, m.Control),
                 Kind = RegionKind.LogoSearch
             });
         }

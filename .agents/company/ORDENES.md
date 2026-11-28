@@ -19,6 +19,7 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-002 | hecha (terminada por Claude: logo vectorial sin fondo, panel que se ajusta al buscar, contraste del acento claro #0066CC) | **Diseño estilo Apple, logo con búsqueda y animaciones fluidas.** Detalle abajo. Antes de empezar, haz el commit de APR-001 (ya aprobado). Sin remoto ni push. | `docs/reportes/ORD-002.md` |
 | ORD-003 | pendiente | **Decoración navideña.** Detalle abajo. Va **después** de ORD-004 y sale como **1.1.0**: sube `<Version>` a 1.1.0, agrega la entrada en `CHANGELOG.md`, commit y push con APR, y tag `v1.1.0` + publicar el borrador solo con el OK del dueño (mismos pasos 5 a 7 de ORD-004). Idealmente publicada la primera semana de diciembre. | `docs/reportes/ORD-003.md` |
 | ORD-004 | pendiente | **Publicar Xhanni Haze 1.0.0 en GitHub (open source).** Detalle abajo. Va **antes** de ORD-003. Necesita el OK del dueño y el permiso del co-CEO. | `docs/reportes/ORD-004.md` |
+| ORD-005 | pendiente | **Ventana de Ajustes (sin tocar config.json) y pulido de diseño estilo Apple.** Detalle abajo. Va **antes** de ORD-004: se publica la 1.0.0 con esto incluido. | `docs/reportes/ORD-005.md` |
 
 ### ORD-001 — detalle
 
@@ -150,3 +151,50 @@ Claude dejó el código listo: rediseño estilo Spotlight, render optimizado, 75
 9. Informe `docs/reportes/ORD-004.md` con los links (repo, release, runs de Actions) y ORD-004 marcada `hecha`.
 
 **Después (sugerido, no parte de esta orden):** agregar Xhanni Haze al menú "Apps" de la web (`allmighty/Web/assets/js/apps-menu.js`); eso lo decide el dueño.
+
+### ORD-005 — detalle
+
+Pedido del dueño (2026-11-28): que los usuarios puedan cambiar las opciones con un menú simple, sin abrir un Bloc de notas, y pulir el diseño con criterio de Apple (HIG aplicado a Windows: controles con comportamiento de Windows, identidad en color, tipografía y movimiento).
+
+Ya hecho por Claude: la lupa se expande en campo de búsqueda solo al presionarla, y el panel se puede mover arrastrándolo desde una zona vacía (vuelve a su sitio al reabrir).
+
+**1. Ventana "Ajustes de Xhanni Haze"** (`core`, archivo nuevo `UI/SettingsWindow.cs`)
+- Ventana normal de Windows: barra de título del sistema y tamaño fijo de unos 440 × 420 DIP. Centrada en la pantalla, nunca dos abiertas a la vez, se cierra con `Esc`.
+- Sigue el tema claro u oscuro (`ThemeService` / `ThemePalette`). Barra de título oscura con `DWMWA_USE_IMMERSIVE_DARK_MODE` y fondo `BackgroundOpaque`.
+- **Grupos con título** al estilo de Ajustes de Apple: tarjetas redondeadas de 12 px con filas de 44 px, etiqueta a la izquierda y control a la derecha. Los interruptores se dibujan como switch (40 × 22, acento `Accent` cuando están encendidos) y reaccionan a teclado (`Espacio`) y a lector de pantalla (`AccessibleName`).
+- **Los cambios se aplican al instante**, sin botón Guardar: escriben con `ConfigService.Save()` y la recarga en caliente los aplica.
+- Opciones:
+  - **General:**
+    - "Iniciar con Windows" (switch). Con el switch encendido, debajo, "Método": Al iniciar sesión / Con el Programador de tareas (`Startup`).
+    - "Atajo para abrir el panel": un campo que muestra el atajo actual (ej. "Ctrl + Shift + Espacio"). Al hacer clic dice "Presiona el nuevo atajo…" y graba la combinación. Valida que tenga al menos un modificador. Si está ocupado, avisa con texto en la misma fila, no con una alerta.
+  - **Panel:** "Tamaño": Pequeño / Mediano / Grande, como control segmentado (`MenuWidthPx`/`MenuMaxHeightPx` = 440/340, 520/420, 640/540).
+  - **Burbuja:** "Ocultar la burbuja después de": 1,5 s / 2,5 s / 5 s (`HideTabAfterMs`).
+  - **Escritorio:**
+    - "Ocultar los iconos del escritorio al iniciar" (`DesktopIconsVisible` invertido).
+    - "Ocultar el icono de la bandeja en pantalla completa" (`HideTrayOnFullscreen`).
+  - **Pie:** el enlace "Abrir archivo de configuración (avanzado)", que abre el `config.json` como hoy, y el texto "Xhanni Haze 1.0.0 · GPLv3" en texto secundario.
+- **Pruebas** (`qa`): el mapeo de cada opción a su clave de config (tamaños, tiempos y el switch invertido) y el formato del atajo.
+
+**2. Menú de la bandeja** (`core`), más corto y en este orden:
+- Abrir panel
+- Mostrar/Ocultar iconos del escritorio
+- separador
+- **Ajustes…**, con puntos suspensivos porque abre una ventana
+- separador
+- Salir de Xhanni Haze
+
+"Recargar configuración", "Editar configuración" e "Iniciar con Windows ▸" salen del menú: quedan dentro de Ajustes.
+
+**3. Pulido del panel** (`core`)
+- Los nombres de los iconos pueden ocupar **2 líneas** como máximo, centradas y con "…" al final. Hoy se cortan en "Xhanni Con…". Ajusta el alto de la celda para que no salte.
+- Hover de celda con radio de 12 px, y la misma fluidez de ahora: no agregues trabajo por frame.
+- Cursor de "mover" (`SizeAll`) al pasar por una zona vacía de la cabecera, para que se note que se puede arrastrar.
+- Campo de búsqueda expandido: píldora (radio igual a la mitad del alto) con el borde de acento solo mientras está activo.
+- Glifos de la cabecera a 16 px con el mismo grosor. Áreas de clic de 32 × 32.
+
+**4. Cierre** (`ceo`)
+- Compuerta de calidad.
+- Capturas de los Ajustes en claro y oscuro, y del panel con nombres de 2 líneas.
+- Informe y APR-005.
+
+**Fuera de alcance:** opciones nuevas fuera de esta lista, temas personalizados, cambiar de WinForms.
