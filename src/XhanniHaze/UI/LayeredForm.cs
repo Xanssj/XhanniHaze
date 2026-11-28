@@ -121,28 +121,71 @@ internal abstract class LayeredForm : Form
         int height = Height;
         if (width <= 0 || height <= 0) return;
 
-        if (_buffer == null || _buffer.Width != width || _buffer.Height != height)
-        {
-            _buffer?.Dispose();
-            _buffer = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        }
-
         IntPtr screenDc = Win32.GetDC(IntPtr.Zero);
         try
         {
+            EnsureSurface(screenDc, width, height);
+            if (_buffer == null) return;
+
+            // Se dibuja directo sobre la DIB premultiplicada que usa UpdateLayeredWindow:
+            // sin copia GetHbitmap ni pasada de premultiplicado por frame.
             using Graphics g = Graphics.FromImage(_buffer);
             ConfigureGraphics(g);
             g.Clear(Color.Transparent);
-
             Draw(g, new Size(width, height));
-            Premultiply(_buffer);
-            UpdateSource(screenDc);
+            g.Flush(FlushIntention.Sync);
         }
         finally
         {
             Win32.ReleaseDC(IntPtr.Zero, screenDc);
         }
     }
+
+    private void EnsureSurface(IntPtr screenDc, int width, int height)
+    {
+        if (_buffer != null && _buffer.Width == width && _buffer.Height == height && _sourceBitmap != IntPtr.Zero)
+            return;
+
+        if (_sourceDc == IntPtr.Zero)
+            _sourceDc = Win32.CreateCompatibleDC(screenDc);
+        if (_sourceDc == IntPtr.Zero) return;
+
+        _buffer?.Dispose();
+        _buffer = null;
+        if (_sourceBitmap != IntPtr.Zero)
+        {
+            if (_previousBitmap != IntPtr.Zero) Win32.SelectObject(_sourceDc, _previousBitmap);
+            Win32.DeleteObject(_sourceBitmap);
+            _sourceBitmap = IntPtr.Zero;
+            _previousBitmap = IntPtr.Zero;
+        }
+
+        var bmi = new BITMAPINFOHEADER
+        {
+            biSize = Marshal.SizeOf<BITMAPINFOHEADER>(),
+            biWidth = width,
+            biHeight = -height, // de arriba hacia abajo, igual que GDI+
+            biPlanes = 1,
+            biBitCount = 32
+        };
+        _sourceBitmap = CreateDIBSection(screenDc, ref bmi, 0, out IntPtr bits, IntPtr.Zero, 0);
+        if (_sourceBitmap == IntPtr.Zero || bits == IntPtr.Zero) return;
+
+        _previousBitmap = Win32.SelectObject(_sourceDc, _sourceBitmap);
+        _buffer = new Bitmap(width, height, width * 4, PixelFormat.Format32bppPArgb, bits);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BITMAPINFOHEADER
+    {
+        public int biSize, biWidth, biHeight;
+        public short biPlanes, biBitCount;
+        public int biCompression, biSizeImage, biXPelsPerMeter, biYPelsPerMeter, biClrUsed, biClrImportant;
+    }
+
+    [DllImport("gdi32.dll")]
+    private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER bmi, uint usage,
+        out IntPtr bits, IntPtr section, uint offset);
 
     protected static void ConfigureGraphics(Graphics g)
     {
@@ -498,26 +541,6 @@ internal abstract class LayeredForm : Form
         if (synchronize) Win32.DwmFlush();
     }
 
-    private void UpdateSource(IntPtr screenDc)
-    {
-        if (_sourceDc == IntPtr.Zero)
-            _sourceDc = Win32.CreateCompatibleDC(screenDc);
-        if (_sourceDc == IntPtr.Zero || _buffer == null) return;
-
-        if (_sourceBitmap != IntPtr.Zero)
-        {
-            if (_previousBitmap != IntPtr.Zero)
-                Win32.SelectObject(_sourceDc, _previousBitmap);
-            Win32.DeleteObject(_sourceBitmap);
-            _sourceBitmap = IntPtr.Zero;
-            _previousBitmap = IntPtr.Zero;
-        }
-
-        // El overload sin color mezcla transparentes con gris claro y produce halo blanco.
-        // Transparent => RGB=0 en píxeles A=0, exacto para UpdateLayeredWindow.
-        _sourceBitmap = _buffer.GetHbitmap(Color.FromArgb(0, 0, 0, 0));
-        _previousBitmap = Win32.SelectObject(_sourceDc, _sourceBitmap);
-    }
 
     private void EnsureMask(Size size, float radius)
     {
@@ -568,38 +591,6 @@ internal abstract class LayeredForm : Form
         }
     }
 
-    private static unsafe void Premultiply(Bitmap bitmap)
-    {
-        Rectangle rect = new(0, 0, bitmap.Width, bitmap.Height);
-        BitmapData data = bitmap.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-        try
-        {
-            byte* row = (byte*)data.Scan0;
-            int stride = Math.Abs(data.Stride);
-            for (int y = 0; y < bitmap.Height; y++)
-            {
-                byte* pixel = row + (y * stride);
-                for (int x = 0; x < bitmap.Width; x++, pixel += 4)
-                {
-                    int a = pixel[3];
-                    if (a == 0)
-                    {
-                        pixel[0] = pixel[1] = pixel[2] = 0;
-                    }
-                    else if (a != 255)
-                    {
-                        pixel[0] = (byte)(pixel[0] * a / 255);
-                        pixel[1] = (byte)(pixel[1] * a / 255);
-                        pixel[2] = (byte)(pixel[2] * a / 255);
-                    }
-                }
-            }
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
-        }
-    }
 
     private void ReleaseGdiResources()
     {

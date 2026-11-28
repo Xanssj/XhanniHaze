@@ -19,7 +19,7 @@ internal enum ThemeMode
 /// </summary>
 internal sealed record ThemePalette
 {
-    public const int PanelRadiusDip = 16;
+    public const int PanelRadiusDip = 20;
     public const int ControlRadiusDip = 10;
     public const float ItemFontSizePx = 12f;
     public const float SearchFontSizePx = 13f;

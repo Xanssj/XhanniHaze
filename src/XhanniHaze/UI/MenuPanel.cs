@@ -875,10 +875,8 @@ internal sealed class MenuPanel : LayeredForm
 
         string text = hit.Kind switch
         {
-            RegionKind.LogoSearch => "Buscar (Ctrl+F)",
             RegionKind.ToggleDesktop => DesktopToggleTooltip(),
             RegionKind.Close => "Cerrar",
-            RegionKind.Item when hit.Index >= 0 && hit.Index < _items.Count => _items[hit.Index].Name,
             _ => string.Empty
         };
 
@@ -976,13 +974,13 @@ internal sealed class MenuPanel : LayeredForm
     private PanelLayout Metrics()
         => new(
             pad: S(12),
-            headerH: S(44),
-            gridTop: S(44) + S(6),
+            headerH: S(52),
+            gridTop: S(52) + S(4),
             gap: S(6),
-            cellW: S(84),
-            cellH: S(88),
+            cellW: S(88),
+            cellH: S(92),
             iconSize: S(48),
-            control: S(28),
+            control: S(32),
             bottomPad: S(12),
             scrollReserve: S(8));
 
@@ -1167,30 +1165,12 @@ internal sealed class MenuPanel : LayeredForm
         int closeX = (int)panelRect.Right - m.Pad - m.Control;
         int toggleX = closeX - m.Gap - m.Control;
 
-        Rectangle logoRect = new(leftX, controlY, m.Control, m.Control);
         Rectangle toggleRect = new(toggleX, controlY, m.Control, m.Control);
         Rectangle closeRect = new(closeX, controlY, m.Control, m.Control);
 
-        // Separador sutil bajo la cabecera
-        using (var sepPen = new Pen(ApplyAlpha(_theme.Border, panelAlpha), 1f))
-        {
-            float sepY = panelRect.Y + m.HeaderH;
-            g.DrawLine(sepPen, panelRect.X + m.Pad, sepY, panelRect.Right - m.Pad, sepY);
-        }
-
-        // Botón logo / barra de búsqueda expandible (250 ms)
+        // Rediseño: el buscador siempre visible (estilo Spotlight) es la firma del panel.
         int maxSearchW = Math.Max(m.Control, toggleX - m.Gap * 2 - leftX);
-        int currentSearchW = (int)Math.Round(m.Control + (maxSearchW - m.Control) * _searchExpandProgress);
-        Rectangle searchRect = new(leftX, controlY, currentSearchW, m.Control);
-
-        if (_searchExpandProgress > 0.01)
-        {
-            DrawSearchBox(g, searchRect, panelAlpha);
-        }
-        else
-        {
-            DrawLogoButton(g, logoRect, panelAlpha);
-        }
+        DrawSearchBox(g, new Rectangle(leftX, controlY, maxSearchW, m.Control), panelAlpha);
 
         // Botón ojo (ocultar/mostrar iconos)
         DrawHeaderButtonBackground(g, toggleRect, _hover == HoverToggle, _pressed == HoverToggle, panelAlpha);
@@ -1219,40 +1199,33 @@ internal sealed class MenuPanel : LayeredForm
         }
     }
 
-    private void DrawLogoButton(Graphics g, Rectangle bounds, double panelAlpha)
-    {
-        if (_logoHoverProgress > 0.01 || _hover == HoverLogo)
-        {
-            double bgAlpha = Math.Max(_logoHoverProgress, _hover == HoverLogo ? 1.0 : 0.0) * panelAlpha;
-            using var hoverPath = RoundedRectangle(bounds, S(ThemePalette.ControlRadiusDip));
-            using var hoverBrush = new SolidBrush(ApplyAlpha(_theme.HoverFill, bgAlpha));
-            g.FillPath(hoverBrush, hoverPath);
-        }
-
-        // Solo la lupa (pedido del dueño): secundaria en reposo, primaria al pasar el cursor.
-        Color glyph = _logoHoverProgress > 0.5 ? _theme.TextPrimary : _theme.TextSecondary;
-        DrawSearchGlyph(g, bounds, ApplyAlpha(glyph, panelAlpha));
-    }
 
     private void DrawSearchBox(Graphics g, Rectangle bounds, double panelAlpha)
     {
-        float radius = S(ThemePalette.ControlRadiusDip);
+        float radius = bounds.Height / 2f;
         using var path = RoundedRectangle(bounds, radius);
         using var fill = new SolidBrush(ApplyAlpha(_theme.SearchFill, panelAlpha));
         g.FillPath(fill, path);
+        if (!_searchOpen && _hover == HoverLogo)
+        {
+            using var hoverBrush = new SolidBrush(ApplyAlpha(_theme.HoverFill, panelAlpha));
+            g.FillPath(hoverBrush, path);
+        }
 
-        Color borderColor = _searchOpen ? _theme.Accent : _theme.Border;
-        using var border = RoundedBorderPen(ApplyAlpha(borderColor, panelAlpha), _searchOpen ? 1.5f : 1f);
-        g.DrawPath(border, path);
+        if (_searchOpen)
+        {
+            using var border = RoundedBorderPen(ApplyAlpha(_theme.Accent, panelAlpha), 1.5f);
+            g.DrawPath(border, path);
+        }
 
         // Lupa fija a la izquierda
-        int iconArea = S(28);
+        int iconArea = S(34);
         Rectangle glyphRect = new(bounds.X, bounds.Y, Math.Min(iconArea, bounds.Width), bounds.Height);
         DrawSearchGlyph(g, glyphRect, ApplyAlpha(_theme.TextSecondary, panelAlpha));
 
-        if (_searchExpandProgress < 0.35 || bounds.Width < S(64)) return;
+        if (bounds.Width < S(64)) return;
 
-        double textAlpha = Math.Clamp((_searchExpandProgress - 0.35) / 0.65, 0.0, 1.0) * panelAlpha;
+        double textAlpha = panelAlpha;
         RectangleF textRect = new(
             bounds.X + iconArea,
             bounds.Y,
@@ -1440,7 +1413,7 @@ internal sealed class MenuPanel : LayeredForm
         {
             _regions.Add(new HotRegion
             {
-                Bounds = new Rectangle(leftX, controlY, m.Control, m.Control),
+                Bounds = new Rectangle(leftX, controlY, Math.Max(m.Control, toggleX - m.Gap * 2 - leftX), m.Control),
                 Kind = RegionKind.LogoSearch
             });
         }
