@@ -40,6 +40,7 @@ public sealed class SettingsModel
     public bool HideTrayOnFullscreen { get; set; } = true;
     public bool FirstRunShown { get; set; } = false;
     public bool CheckUpdates { get; set; } = true;
+    public bool SeasonalDecor { get; set; } = true;
     public StartupMode Startup { get; set; } = StartupMode.Registry;
     public HotkeyModel Hotkey { get; set; } = new();
     public FullscreenModel Fullscreen { get; set; } = new();

@@ -126,10 +126,10 @@ public sealed class UpdateCheckerAndFirstRunTests
         HttpRequestMessage? capturedRequest = null;
         const string json = """
         {
-          "tag_name": "v1.1.0",
+          "tag_name": "v1.2.0",
           "draft": false,
           "prerelease": false,
-          "html_url": "https://github.com/Xanssj/XhanniHaze/releases/tag/v1.1.0"
+          "html_url": "https://github.com/Xanssj/XhanniHaze/releases/tag/v1.2.0"
         }
         """;
 
@@ -143,18 +143,20 @@ public sealed class UpdateCheckerAndFirstRunTests
         });
         using HttpClient client = UpdateChecker.CreateHttpClient(handler);
 
-        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync("1.0.0", client);
+        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync(UpdateChecker.CurrentAppVersion, client);
 
         Assert.True(outcome.IsUpdateAvailable);
         Assert.Equal(UpdateCheckStatus.UpdateAvailable, outcome.Status);
-        Assert.Equal("v1.1.0", outcome.DisplayTag);
-        Assert.Equal("https://github.com/Xanssj/XhanniHaze/releases/tag/v1.1.0", outcome.ReleaseUrl);
+        Assert.Equal("v1.2.0", outcome.DisplayTag);
+        Assert.Equal("https://github.com/Xanssj/XhanniHaze/releases/tag/v1.2.0", outcome.ReleaseUrl);
 
         // Auditoría de petición HTTP: solo GET al endpoint oficial, sin body ni cabeceras con datos privados
         Assert.NotNull(capturedRequest);
         Assert.Equal(HttpMethod.Get, capturedRequest!.Method);
         Assert.Equal(UpdateChecker.LatestReleaseApiUrl, capturedRequest.RequestUri?.ToString());
         Assert.Null(capturedRequest.Content);
+        Assert.Equal("1.1.0", UpdateChecker.CurrentAppVersion);
+        Assert.Equal("XhanniHaze/1.1.0", UpdateChecker.UserAgentValue);
         Assert.Contains(UpdateChecker.UserAgentValue, client.DefaultRequestHeaders.UserAgent.ToString());
         Assert.Contains(UpdateChecker.AcceptHeaderValue, client.DefaultRequestHeaders.Accept.ToString());
     }
@@ -181,7 +183,7 @@ public sealed class UpdateCheckerAndFirstRunTests
             }));
         using HttpClient client = UpdateChecker.CreateHttpClient(handler);
 
-        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync("1.0.0", client);
+        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync(UpdateChecker.CurrentAppVersion, client);
 
         Assert.True(outcome.IsUpToDate);
         Assert.Equal(string.Empty, outcome.DisplayTag);
@@ -191,12 +193,12 @@ public sealed class UpdateCheckerAndFirstRunTests
     [Fact]
     public async Task CheckLatestAsync_200WithSameVersion_ReturnsUpToDate()
     {
-        const string json = """
+        string json = $$"""
         {
-          "tag_name": "v1.0.0",
+          "tag_name": "v{{UpdateChecker.CurrentAppVersion}}",
           "draft": false,
           "prerelease": false,
-          "html_url": "https://github.com/Xanssj/XhanniHaze/releases/tag/v1.0.0"
+          "html_url": "https://github.com/Xanssj/XhanniHaze/releases/tag/v{{UpdateChecker.CurrentAppVersion}}"
         }
         """;
 
@@ -207,31 +209,31 @@ public sealed class UpdateCheckerAndFirstRunTests
             }));
         using HttpClient client = UpdateChecker.CreateHttpClient(handler);
 
-        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync("1.0.0", client);
+        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync(UpdateChecker.CurrentAppVersion, client);
 
         Assert.True(outcome.IsUpToDate);
     }
 
     [Theory]
     [InlineData("https://evil.example/download.exe")]
-    [InlineData("http://github.com/Xanssj/XhanniHaze/releases/tag/v1.1.0")]
+    [InlineData("http://github.com/Xanssj/XhanniHaze/releases/tag/v1.2.0")]
     [InlineData("javascript:alert(1)")]
     [InlineData("cmd.exe")]
     public void EvaluateReleaseJson_WithMaliciousHtmlUrl_FallsBackToSafeReleasePage(string maliciousUrl)
     {
         string json = $$"""
         {
-          "tag_name": "v1.1.0",
+          "tag_name": "v1.2.0",
           "draft": false,
           "prerelease": false,
           "html_url": "{{maliciousUrl}}"
         }
         """;
 
-        UpdateCheckOutcome outcome = UpdateChecker.EvaluateReleaseJson("1.0.0", json);
+        UpdateCheckOutcome outcome = UpdateChecker.EvaluateReleaseJson(UpdateChecker.CurrentAppVersion, json);
 
         Assert.True(outcome.IsUpdateAvailable);
-        Assert.Equal("v1.1.0", outcome.DisplayTag);
+        Assert.Equal("v1.2.0", outcome.DisplayTag);
         Assert.Equal(UpdateChecker.FallbackReleasePageUrl, outcome.ReleaseUrl);
         Assert.True(UpdateChecker.IsSafeReleaseUrl(outcome.ReleaseUrl));
     }
@@ -243,7 +245,7 @@ public sealed class UpdateCheckerAndFirstRunTests
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)));
         using HttpClient client = UpdateChecker.CreateHttpClient(handler);
 
-        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync("1.0.0", client);
+        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync(UpdateChecker.CurrentAppVersion, client);
 
         Assert.True(outcome.IsUpToDate);
     }
@@ -255,7 +257,7 @@ public sealed class UpdateCheckerAndFirstRunTests
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
         using HttpClient client = UpdateChecker.CreateHttpClient(handler);
 
-        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync("1.0.0", client);
+        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync(UpdateChecker.CurrentAppVersion, client);
 
         Assert.True(outcome.IsUnavailable);
     }
@@ -275,7 +277,7 @@ public sealed class UpdateCheckerAndFirstRunTests
             }));
         using HttpClient client = UpdateChecker.CreateHttpClient(handler);
 
-        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync("1.0.0", client);
+        UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync(UpdateChecker.CurrentAppVersion, client);
 
         Assert.True(outcome.IsUnavailable);
     }
@@ -287,14 +289,14 @@ public sealed class UpdateCheckerAndFirstRunTests
             throw new HttpRequestException("Sin conexión de red simulada"));
         using HttpClient netFailClient = UpdateChecker.CreateHttpClient(netFailHandler);
 
-        UpdateCheckOutcome netOutcome = await UpdateChecker.CheckLatestAsync("1.0.0", netFailClient);
+        UpdateCheckOutcome netOutcome = await UpdateChecker.CheckLatestAsync(UpdateChecker.CurrentAppVersion, netFailClient);
         Assert.True(netOutcome.IsUnavailable);
 
         using var timeoutHandler = new StubHttpMessageHandler((_, _) =>
             throw new TaskCanceledException("Timeout simulado"));
         using HttpClient timeoutClient = UpdateChecker.CreateHttpClient(timeoutHandler);
 
-        UpdateCheckOutcome timeoutOutcome = await UpdateChecker.CheckLatestAsync("1.0.0", timeoutClient);
+        UpdateCheckOutcome timeoutOutcome = await UpdateChecker.CheckLatestAsync(UpdateChecker.CurrentAppVersion, timeoutClient);
         Assert.True(timeoutOutcome.IsUnavailable);
     }
 

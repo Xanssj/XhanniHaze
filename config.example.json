@@ -13,6 +13,7 @@
     "hideTrayOnFullscreen": true,
     "firstRunShown": false,
     "checkUpdates": true,
+    "seasonalDecor": true,
     "startup": "registry",
     "hotkey": {
       "modifiers": "Ctrl,Shift",

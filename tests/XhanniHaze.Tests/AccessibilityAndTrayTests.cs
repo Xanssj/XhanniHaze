@@ -98,6 +98,7 @@ public sealed class AccessibilityAndTrayTests
             {
                 "Abrir panel",
                 "Ocultar iconos del escritorio",
+                "Decoración navideña",
                 "Buscar actualizaciones",
                 "Ajustes…",
                 "Salir de Xhanni Haze"
@@ -120,6 +121,14 @@ public sealed class AccessibilityAndTrayTests
         tray.SetDesktopVisible(true);
         Assert.Equal("Ocultar iconos del escritorio", desktopItem.Text);
         Assert.Equal("Ocultar iconos del escritorio", desktopItem.AccessibleName);
+
+        // Estado con check del interruptor de decoración navideña en bandeja
+        ToolStripMenuItem seasonalItem = topItems[2];
+        Assert.True(seasonalItem.Checked);
+        tray.SetSeasonalDecor(false);
+        Assert.False(seasonalItem.Checked);
+        tray.SetSeasonalDecor(true);
+        Assert.True(seasonalItem.Checked);
     }
 
     [Fact]

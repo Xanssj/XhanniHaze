@@ -71,6 +71,7 @@ internal sealed class AppContext : ApplicationContext
 
         _tray.OpenMenu += ToggleMenu;
         _tray.ToggleDesktop += ToggleDesktopIcons;
+        _tray.ToggleSeasonalDecor += ToggleSeasonalDecor;
         _tray.CheckUpdatesRequested += OnCheckUpdatesRequested;
         _tray.OpenSettings += OpenSettingsWindow;
         _tray.Exit += ExitApp;
@@ -181,14 +182,17 @@ internal sealed class AppContext : ApplicationContext
 
         _mouse.Configure(Math.Max(1, S(settings.EdgeHeightPx)), Math.Max(80, S(settings.EdgeZoneWidthPx)));
 
+        _tab.SetSeasonalDecor(settings.SeasonalDecor);
         _tab.Configure(S(settings.TabWidthPx), S(settings.TabHeightPx),
             settings.TabOpacity, settings.HideTabAfterMs, _scale);
+        _menu.SetSeasonalDecor(settings.SeasonalDecor);
         _menu.Configure(_config.Current, _scale, settings.PanelOpacity);
         _mouse.RefreshTargets();
 
         _watch.Interval = Math.Clamp(settings.Fullscreen.CheckMs, 250, 5000);
         _tray.SetHideOnFullscreen(settings.HideTrayOnFullscreen);
         _tray.SetDesktopVisible(settings.DesktopIconsVisible);
+        _tray.SetSeasonalDecor(settings.SeasonalDecor);
         if (_settingsWindow is { IsDisposed: false })
             _settingsWindow.SyncFromConfig();
 
@@ -347,6 +351,13 @@ internal sealed class AppContext : ApplicationContext
     private void ToggleDesktopIcons()
     {
         _config.Current.Settings.DesktopIconsVisible = !_config.Current.Settings.DesktopIconsVisible;
+        _config.Save();
+        ApplyConfig();
+    }
+
+    private void ToggleSeasonalDecor()
+    {
+        _config.Current.Settings.SeasonalDecor = !_config.Current.Settings.SeasonalDecor;
         _config.Save();
         ApplyConfig();
     }

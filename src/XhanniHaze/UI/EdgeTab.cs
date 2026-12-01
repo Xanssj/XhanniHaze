@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
 using XhanniHaze.Native;
+using XhanniHaze.Services;
 using Timer = System.Windows.Forms.Timer;
 
 namespace XhanniHaze.UI;
@@ -17,14 +18,20 @@ internal sealed class EdgeTab : LayeredForm
     private const int PadXDip = 14;
     private const int PadTopDip = 8;
     private const int PadBottomDip = 14;
+    private const int LightsIdleIntervalMs = 36; // ~28 fps cuando solo parpadean las luces
+    private const double PreviewLightsElapsedSeconds = 0.85;
 
     private readonly Timer _hideTimer = new();
     private readonly Timer _leaveTimer = new() { Interval = LeaveGraceMs };
+    private readonly long _lightsEpochMs = Environment.TickCount64;
     private ThemePalette _theme = ThemeService.ReadFromSystem();
     private float _opacity = 0.72f;
     private float _scale = 1f;
     private int _capsuleWidth = 160;
     private int _capsuleHeight = 16;
+    private bool _seasonalDecorEnabled = true;
+    private SeasonalMode? _previewSeasonalMode;
+    private long _lastLightsRenderMs;
 
     private double _hoverProgress;
     private double _hoverFrom;
@@ -102,11 +109,34 @@ internal sealed class EdgeTab : LayeredForm
         UpdateWindowSize();
     }
 
+    private SeasonalMode EffectiveSeasonalMode
+        => _theme.IsHighContrast
+            ? SeasonalMode.None
+            : (_previewSeasonalMode ?? SeasonalTheme.ResolveCurrent(_seasonalDecorEnabled, _theme.IsHighContrast));
+
+    private bool ShouldAnimateLights
+        => Visible && AnimationsEnabled && EffectiveSeasonalMode != SeasonalMode.None;
+
     public void ApplyTheme(ThemePalette theme)
     {
         _theme = theme;
         AnimationsEnabled = theme.AnimationsEnabled;
-        if (Visible) Redraw();
+        if (!Visible) return;
+
+        if (ShouldAnimateLights)
+            RequestAnimation();
+        Redraw();
+    }
+
+    public void SetSeasonalDecor(bool enabled)
+    {
+        if (_seasonalDecorEnabled == enabled) return;
+        _seasonalDecorEnabled = enabled;
+        if (!Visible) return;
+
+        if (ShouldAnimateLights)
+            RequestAnimation();
+        Redraw();
     }
 
     public void Configure(int tabWidth, int tabHeight, double opacity, int hideAfterMs, float scale = 1f)
@@ -285,9 +315,15 @@ internal sealed class EdgeTab : LayeredForm
     /// Renderiza de forma determinista la burbuja en un Bitmap (sin premultiplicar)
     /// para QA visual y pruebas, sin requerir ventana HWND visible.
     /// </summary>
-    internal Bitmap RenderPreview(ThemePalette theme, bool hover = false, double siriPulseProgress = 0.0)
+    internal Bitmap RenderPreview(
+        ThemePalette theme,
+        bool hover = false,
+        double siriPulseProgress = 0.0,
+        SeasonalMode seasonalMode = SeasonalMode.None)
     {
         ThemePalette prevTheme = _theme;
+        bool prevAnimEnabled = AnimationsEnabled;
+        SeasonalMode? prevPreviewSeasonal = _previewSeasonalMode;
         double prevHover = _hoverProgress;
         double prevHoverTarget = _hoverTarget;
         bool prevHoverAnim = _hoverAnimating;
@@ -300,6 +336,8 @@ internal sealed class EdgeTab : LayeredForm
         try
         {
             _theme = theme;
+            AnimationsEnabled = theme.AnimationsEnabled;
+            _previewSeasonalMode = seasonalMode;
             _hoverProgress = hover ? 1.0 : 0.0;
             _hoverTarget = _hoverProgress;
             _hoverAnimating = false;
@@ -314,13 +352,15 @@ internal sealed class EdgeTab : LayeredForm
             {
                 ConfigureGraphics(g);
                 g.Clear(Color.Transparent);
-                DrawCore(g, new Size(Width, Height), allowBackdrop: false);
+                DrawCore(g, new Size(Width, Height), allowBackdrop: false, previewMode: true);
             }
             return bmp;
         }
         finally
         {
             _theme = prevTheme;
+            AnimationsEnabled = prevAnimEnabled;
+            _previewSeasonalMode = prevPreviewSeasonal;
             _hoverProgress = prevHover;
             _hoverTarget = prevHoverTarget;
             _hoverAnimating = prevHoverAnim;
@@ -339,9 +379,9 @@ internal sealed class EdgeTab : LayeredForm
     }
 
     protected override void Draw(Graphics g, Size size)
-        => DrawCore(g, size, allowBackdrop: true);
+        => DrawCore(g, size, allowBackdrop: true, previewMode: false);
 
-    private void DrawCore(Graphics g, Size size, bool allowBackdrop)
+    private void DrawCore(Graphics g, Size size, bool allowBackdrop, bool previewMode)
     {
         RectangleF baseRect = CapsuleRect(size);
         double pulse = !_theme.IsHighContrast && _siriPulsing
@@ -451,7 +491,15 @@ internal sealed class EdgeTab : LayeredForm
             g.DrawPath(dropBorder, path);
         }
 
-        DrawIndicatorPill(g, capsuleRect, Math.Max(haloIntensity, (float)highlight));
+        SeasonalMode seasonalMode = EffectiveSeasonalMode;
+        if (seasonalMode != SeasonalMode.None)
+        {
+            DrawSeasonalLights(g, capsuleRect, path, seasonalMode, highlight, previewMode);
+        }
+        else
+        {
+            DrawIndicatorPill(g, capsuleRect, Math.Max(haloIntensity, (float)highlight));
+        }
     }
 
     private void DrawCapsuleShadow(Graphics g, RectangleF capsuleRect, float radius)
@@ -673,6 +721,104 @@ internal sealed class EdgeTab : LayeredForm
         g.FillPath(pillBrush, pillPath);
     }
 
+    private void DrawSeasonalLights(
+        Graphics g,
+        RectangleF capsuleRect,
+        GraphicsPath clipPath,
+        SeasonalMode mode,
+        double highlight,
+        bool previewMode)
+    {
+        if (capsuleRect.Width < 16f || capsuleRect.Height < 4f) return;
+
+        const int count = SeasonalTheme.BubbleLightCount;
+        float margin = Math.Max(SFloat(18f), capsuleRect.Width * 0.16f);
+        float span = Math.Max(0f, capsuleRect.Width - margin * 2f);
+        float startX = capsuleRect.X + (capsuleRect.Width - span) * 0.5f;
+        float cy = capsuleRect.Y + capsuleRect.Height * 0.5f;
+
+        double elapsedSec = previewMode
+            ? PreviewLightsElapsedSeconds
+            : (Environment.TickCount64 - _lightsEpochMs) / 1000.0;
+
+        GraphicsState saved = g.Save();
+        try
+        {
+            g.SetClip(clipPath, CombineMode.Intersect);
+
+            // Hilo ultrafino sutil que une la fila simétrica de luces dentro del cristal
+            Color wireColor = _theme.IsLight
+                ? Color.FromArgb(26, 0x1D, 0x1D, 0x1F)
+                : Color.FromArgb(28, 255, 255, 255);
+            using (var wirePen = new Pen(wireColor, Math.Max(0.85f, 0.9f * _scale))
+                   { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawLine(wirePen, startX, cy, startX + span, cy);
+            }
+
+            float haloRadius = SFloat(5.4f);
+            float bulbDia = SFloat(3.1f);
+            float bulbR = bulbDia * 0.5f;
+            float specDia = Math.Max(0.9f, SFloat(1.05f));
+
+            for (int i = 0; i < count; i++)
+            {
+                float lx = count > 1
+                    ? startX + span * (i / (float)(count - 1))
+                    : capsuleRect.X + capsuleRect.Width * 0.5f;
+
+                Color bulbColor = SeasonalTheme.GetLightColor(mode, i);
+                double twinkle = SeasonalTheme.ComputeLightOpacity(i, elapsedSec, AnimationsEnabled);
+                double opacity = AnimationsEnabled
+                    ? Math.Clamp(twinkle + highlight * 0.10, SeasonalTheme.LightMinOpacity, 1.0)
+                    : SeasonalTheme.LightStaticOpacity;
+
+                // Halo bokeh cálido/menta/champagne suave (~5.4 DIP)
+                int haloAlpha = ClampAlpha((int)Math.Round((_theme.IsLight ? 90 : 112) * opacity));
+                if (haloAlpha > 0 && haloRadius > 1f)
+                {
+                    using var haloPath = new GraphicsPath();
+                    haloPath.AddEllipse(lx - haloRadius, cy - haloRadius, haloRadius * 2f, haloRadius * 2f);
+                    using var pgb = new PathGradientBrush(haloPath)
+                    {
+                        CenterPoint = new PointF(lx, cy),
+                        CenterColor = Color.FromArgb(haloAlpha, bulbColor),
+                        SurroundColors = new[] { Color.FromArgb(0, bulbColor) }
+                    };
+                    g.FillPath(pgb, haloPath);
+                }
+
+                // En modo claro, micro-anillo de soporte sutil para recortar champagne y menta sobre vidrio #F5F5F7
+                if (_theme.IsLight)
+                {
+                    float rimR = bulbR + Math.Max(0.65f, 0.7f * _scale);
+                    int rimAlpha = ClampAlpha((int)Math.Round(46 * opacity));
+                    using var rimBrush = new SolidBrush(Color.FromArgb(rimAlpha, 0x2C, 0x28, 0x20));
+                    g.FillEllipse(rimBrush, lx - rimR, cy - rimR, rimR * 2f, rimR * 2f);
+                }
+
+                // Núcleo luminoso (~3 DIP)
+                int bulbAlpha = ClampAlpha((int)Math.Round(255 * opacity));
+                using (var bulbBrush = new SolidBrush(Color.FromArgb(bulbAlpha, bulbColor)))
+                {
+                    g.FillEllipse(bulbBrush, lx - bulbR, cy - bulbR, bulbDia, bulbDia);
+                }
+
+                // Punto especular nítido de cristal
+                int specAlpha = ClampAlpha((int)Math.Round(105 * opacity));
+                if (specAlpha > 0)
+                {
+                    using var specBrush = new SolidBrush(Color.FromArgb(specAlpha, 255, 255, 255));
+                    g.FillEllipse(specBrush, lx - bulbR * 0.45f, cy - bulbR * 0.55f, specDia, specDia);
+                }
+            }
+        }
+        finally
+        {
+            g.Restore(saved);
+        }
+    }
+
     protected override void WndProc(ref Message m)
     {
         if (!ReactionsEnabled)
@@ -792,7 +938,7 @@ internal sealed class EdgeTab : LayeredForm
 
     protected override bool OnAnimationFrame(double deltaMs)
     {
-        bool animating = false;
+        bool interactiveAnimating = false;
         bool needsRender = false;
         long now = Environment.TickCount64;
 
@@ -810,7 +956,7 @@ internal sealed class EdgeTab : LayeredForm
             }
             else
             {
-                animating = true;
+                interactiveAnimating = true;
             }
         }
 
@@ -838,11 +984,32 @@ internal sealed class EdgeTab : LayeredForm
                 return false;
             }
 
-            animating = true;
+            interactiveAnimating = true;
         }
 
-        if (needsRender && Visible) RenderFrame();
-        return animating;
+        bool lightsAnimating = ShouldAnimateLights && !_siriPulsing;
+        if (lightsAnimating && !interactiveAnimating && !needsRender)
+        {
+            if (now - _lastLightsRenderMs >= LightsIdleIntervalMs)
+            {
+                _lastLightsRenderMs = now;
+                AmbientOnlyFrame = true;
+                if (Visible) RenderFrame();
+                return true;
+            }
+
+            SkipPresentThisFrame = true;
+            AmbientOnlyFrame = true;
+            return true;
+        }
+
+        if (needsRender && Visible)
+        {
+            _lastLightsRenderMs = now;
+            RenderFrame();
+        }
+
+        return interactiveAnimating || lightsAnimating;
     }
 
     private void UpdateWindowSize()

@@ -37,11 +37,11 @@ public readonly record struct UpdateCheckOutcome(
 /// </summary>
 public static class UpdateChecker
 {
-    public const string CurrentAppVersion = "1.0.0";
+    public const string CurrentAppVersion = "1.1.0";
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/Xanssj/XhanniHaze/releases/latest";
     public const string FallbackReleasePageUrl = "https://github.com/Xanssj/XhanniHaze/releases/latest";
     public const string AllowedReleasePathPrefix = "/Xanssj/XhanniHaze/releases";
-    public const string UserAgentValue = "XhanniHaze/1.0.0";
+    public const string UserAgentValue = "XhanniHaze/" + CurrentAppVersion;
     public const string AcceptHeaderValue = "application/vnd.github+json";
 
     public static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);

@@ -54,6 +54,12 @@ internal abstract class LayeredForm : Form
     /// <summary>Respeta SPI_GETCLIENTAREAANIMATION: si es false, todas las transiciones son instantáneas.</summary>
     protected bool AnimationsEnabled { get; set; } = true;
 
+    /// <summary>Permite mantener vivo el reloj compartido sin ejecutar UpdateLayeredWindow en ticks intermedios.</summary>
+    protected bool SkipPresentThisFrame { get; set; }
+
+    /// <summary>Marca que el frame actual es únicamente ambiental pasivo, omitiendo DwmFlush para no retener el hilo UI.</summary>
+    protected bool AmbientOnlyFrame { get; set; }
+
     /// <summary>Indica si el reloj de animación está activo.</summary>
     internal bool IsAnimating => _animationTimer.Enabled;
 
@@ -498,13 +504,17 @@ internal abstract class LayeredForm : Form
             }
         }
 
+        SkipPresentThisFrame = false;
+        AmbientOnlyFrame = false;
+        bool fadingThisTick = _fading;
         bool childAnimating = OnAnimationFrame(deltaMs);
         keepAlive |= childAnimating;
-        needsPresent |= childAnimating;
+        if (childAnimating && !SkipPresentThisFrame)
+            needsPresent = true;
 
-        // Una sola presentación por frame, alineada con DWM mientras haya animación.
+        // Una sola presentación por frame; DwmFlush se reserva a transiciones interactivas.
         if (needsPresent && Visible && _sourceBitmap != IntPtr.Zero)
-            Present(synchronize: keepAlive);
+            Present(synchronize: (keepAlive && !AmbientOnlyFrame) || fadingThisTick);
 
         if (!keepAlive) StopAnimation();
     }

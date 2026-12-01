@@ -13,6 +13,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _openItem;
     private readonly ToolStripMenuItem _desktopItem;
+    private readonly ToolStripMenuItem _seasonalDecorItem;
     private readonly ToolStripMenuItem _checkUpdatesItem;
     private readonly ToolStripMenuItem _settingsItem;
     private readonly ToolStripMenuItem _exitItem;
@@ -23,6 +24,7 @@ internal sealed class TrayIcon : IDisposable
 
     public event Action? OpenMenu;
     public event Action? ToggleDesktop;
+    public event Action? ToggleSeasonalDecor;
     public event Action? CheckUpdatesRequested;
     public event Action? OpenSettings;
     public event Action? Exit;
@@ -44,12 +46,15 @@ internal sealed class TrayIcon : IDisposable
 
         _openItem = CreateItem("Abrir panel", (_, _) => OpenMenu?.Invoke());
         _desktopItem = CreateItem("Ocultar iconos del escritorio", (_, _) => ToggleDesktop?.Invoke());
+        _seasonalDecorItem = CreateItem("Decoración navideña", (_, _) => ToggleSeasonalDecor?.Invoke());
+        _seasonalDecorItem.Checked = true;
         _checkUpdatesItem = CreateItem("Buscar actualizaciones", (_, _) => CheckUpdatesRequested?.Invoke());
         _settingsItem = CreateItem("Ajustes…", (_, _) => OpenSettings?.Invoke());
         _exitItem = CreateItem("Salir de Xhanni Haze", (_, _) => Exit?.Invoke());
 
         _menu.Items.Add(_openItem);
         _menu.Items.Add(_desktopItem);
+        _menu.Items.Add(_seasonalDecorItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(_checkUpdatesItem);
         _menu.Items.Add(_settingsItem);
@@ -79,6 +84,9 @@ internal sealed class TrayIcon : IDisposable
         _desktopItem.Text = text;
         _desktopItem.AccessibleName = text;
     }
+
+    public void SetSeasonalDecor(bool enabled)
+        => _seasonalDecorItem.Checked = enabled;
 
     public void SetHideOnFullscreen(bool hide) => _hideOnFullscreen = hide;
 
@@ -213,7 +221,10 @@ internal sealed class TrayIcon : IDisposable
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
             Rectangle r = e.ImageRectangle;
-            using var pen = new Pen(_theme.Accent, 1.8f)
+            Color checkColor = _theme.IsHighContrast && e.Item.Selected
+                ? SystemColors.HighlightText
+                : _theme.Accent;
+            using var pen = new Pen(checkColor, 1.8f)
             {
                 StartCap = LineCap.Round,
                 EndCap = LineCap.Round,

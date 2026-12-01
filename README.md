@@ -23,8 +23,8 @@ Descarga la última versión desde [**Releases**](https://github.com/Xanssj/Xhan
 
 | Archivo | Para quién es |
 | :--- | :--- |
-| **`XhanniHaze-1.0.0-win-x64.exe`** *(Recomendado)* | **Versión autocontenida.** Incluye todo lo necesario: descárgala y ábrela sin instalar nada más. |
-| **`XhanniHaze-1.0.0-win-x64-ligero.exe`** | **Versión ligera.** Pesa mucho menos, pensada para quien ya tiene instalado el [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0). |
+| **`XhanniHaze-1.1.0-win-x64.exe`** *(Recomendado)* | **Versión autocontenida.** Incluye todo lo necesario: descárgala y ábrela sin instalar nada más. |
+| **`XhanniHaze-1.1.0-win-x64-ligero.exe`** | **Versión ligera.** Pesa mucho menos, pensada para quien ya tiene instalado el [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0). |
 
 ## Windows dice «Windows protegió tu PC»
 
@@ -36,7 +36,7 @@ Xhanni Haze es un proyecto gratuito y de código abierto y no cuenta con un cert
 Si quieres comprobar que el ejecutable descargado es exactamente el que compiló GitHub Actions, descarga también `SHA256SUMS.txt` en la misma carpeta y ejecuta en PowerShell:
 
 ```powershell
-Get-FileHash .\XhanniHaze-1.0.0-win-x64.exe -Algorithm SHA256
+Get-FileHash .\XhanniHaze-1.1.0-win-x64.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 

@@ -31,6 +31,22 @@ internal sealed class MenuPanel : LayeredForm
     private const int ShadowPadTop = 12;
     private const int ShadowPadBottom = 24;
 
+    internal const int MaxSnowflakes = 20;
+    internal const int MaxSnowAlpha = 89; // <= 35 % de 255
+    private const int SnowIdleIntervalMs = 33; // ~30 fps máximo cuando el panel está quieto
+
+    private struct Snowflake
+    {
+        public float NormalizedX;
+        public float NormalizedY;
+        public float SizeDip;
+        public float FallSpeedPerSec;
+        public float DriftAmpDip;
+        public float DriftFreqRad;
+        public float DriftPhase;
+        public byte Alpha;
+    }
+
     private sealed class HotRegion
     {
         public Rectangle Bounds;
@@ -89,6 +105,16 @@ internal sealed class MenuPanel : LayeredForm
     private readonly ToolTip _toolTip = new() { InitialDelay = 350, ReshowDelay = 120, ShowAlways = true };
     private readonly Timer _caretTimer = new() { Interval = 530 };
     private readonly Dictionary<int, double> _itemHoverProgress = new();
+    private readonly List<int> _hoverKeysScratch = new(8);
+    private readonly List<int> _hoverRemoveScratch = new(8);
+    private readonly Snowflake[] _snowflakes = new Snowflake[MaxSnowflakes];
+
+    private bool _snowInitialized;
+    private double _snowElapsedSec;
+    private long _lastSnowStepMs;
+    private long _lastSnowRenderMs;
+    private bool _seasonalDecorEnabled = true;
+    private SeasonalMode? _previewSeasonalMode;
 
 
     private AppConfig _config = ConfigDefaults.Create();
@@ -158,23 +184,69 @@ internal sealed class MenuPanel : LayeredForm
         _caretTimer.Tick += OnCaretTick;
     }
 
+    private SeasonalMode EffectiveSeasonalMode
+        => _theme.IsHighContrast
+            ? SeasonalMode.None
+            : (_previewSeasonalMode ?? SeasonalTheme.ResolveCurrent(_seasonalDecorEnabled, _theme.IsHighContrast));
+
+    private bool ShouldShowSnow
+        => SeasonalTheme.ShouldRenderSnow(EffectiveSeasonalMode, AnimationsEnabled, _theme.IsHighContrast);
+
     public void ApplyTheme(ThemePalette theme)
     {
         _theme = theme;
         AnimationsEnabled = theme.AnimationsEnabled;
-        if (Visible) Redraw();
+        if (!Visible) return;
+
+        if (ShouldShowSnow)
+        {
+            EnsureSnowInitialized();
+            long now = Environment.TickCount64;
+            _lastSnowStepMs = now;
+            _lastSnowRenderMs = now;
+            RequestAnimation();
+        }
+        Redraw();
+    }
+
+    public void SetSeasonalDecor(bool enabled)
+    {
+        if (_seasonalDecorEnabled == enabled) return;
+        _seasonalDecorEnabled = enabled;
+        if (!Visible) return;
+
+        if (ShouldShowSnow)
+        {
+            EnsureSnowInitialized();
+            long now = Environment.TickCount64;
+            _lastSnowStepMs = now;
+            _lastSnowRenderMs = now;
+            RequestAnimation();
+        }
+        Redraw();
     }
 
     public void Configure(AppConfig config, float scale, double opacity)
     {
         _config = config;
+        _seasonalDecorEnabled = config.Settings.SeasonalDecor;
         _scale = Math.Clamp(scale, 0.75f, 3f);
         _ = opacity; // La opacidad del material sigue el estándar 72 % de ThemeTokens.
 
         _icons.Clear();
         ScanItems();
         ResizeForContent();
-        if (Visible) Redraw();
+        if (!Visible) return;
+
+        if (ShouldShowSnow)
+        {
+            EnsureSnowInitialized();
+            long now = Environment.TickCount64;
+            _lastSnowStepMs = now;
+            _lastSnowRenderMs = now;
+            RequestAnimation();
+        }
+        Redraw();
     }
 
     public void Open(Point anchor, RECT monitor, int tabHeight)
@@ -198,6 +270,14 @@ internal sealed class MenuPanel : LayeredForm
             Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
 
         if (_theme.UseBlur) CaptureBackdrop(Bounds);
+
+        if (ShouldShowSnow)
+        {
+            EnsureSnowInitialized();
+            long now = Environment.TickCount64;
+            _lastSnowStepMs = now;
+            _lastSnowRenderMs = now;
+        }
 
         if (AnimationsEnabled)
         {
@@ -336,9 +416,15 @@ internal sealed class MenuPanel : LayeredForm
         bool searchOpen = false,
         string searchQuery = "",
         int focusedIndex = -1,
-        int hoverIndex = -1)
+        int hoverIndex = -1,
+        SeasonalMode seasonalMode = SeasonalMode.None)
     {
         ThemePalette prevTheme = _theme;
+        bool prevAnimEnabled = AnimationsEnabled;
+        SeasonalMode? prevPreviewSeasonal = _previewSeasonalMode;
+        var prevSnow = (Snowflake[])_snowflakes.Clone();
+        bool prevSnowInit = _snowInitialized;
+        double prevSnowElapsed = _snowElapsedSec;
         var prevAll = new List<MenuItemModel>(_allItems);
         var prevItems = new List<MenuItemModel>(_items);
         bool prevSearchOpen = _searchOpen;
@@ -357,6 +443,9 @@ internal sealed class MenuPanel : LayeredForm
         try
         {
             _theme = theme;
+            AnimationsEnabled = theme.AnimationsEnabled;
+            _previewSeasonalMode = seasonalMode;
+            InitializeSnowflakes();
             _allItems.Clear();
             _allItems.AddRange(items);
             _searchOpen = searchOpen;
@@ -399,6 +488,11 @@ internal sealed class MenuPanel : LayeredForm
         finally
         {
             _theme = prevTheme;
+            AnimationsEnabled = prevAnimEnabled;
+            _previewSeasonalMode = prevPreviewSeasonal;
+            Array.Copy(prevSnow, _snowflakes, MaxSnowflakes);
+            _snowInitialized = prevSnowInit;
+            _snowElapsedSec = prevSnowElapsed;
             _allItems.Clear();
             _allItems.AddRange(prevAll);
             _items.Clear();
@@ -599,12 +693,14 @@ internal sealed class MenuPanel : LayeredForm
     protected override bool OnAnimationFrame(double deltaMs)
     {
         long now = Environment.TickCount64;
-        bool animating = false;
+        bool interactiveAnimating = false;
+        bool interactiveDirty = false;
 
         if (_transition == PanelTransition.Opening)
         {
             double t = Math.Clamp((now - _transitionStartMs) / (double)Motion.PanelOpenMs, 0.0, 1.0);
             _panelProgress = Motion.EaseStandard(t);
+            interactiveDirty = true;
 
             int maxStaggerWindow = _items.Count > 1
                 ? (int)Motion.StaggerDelayMs(_items.Count - 1) + 120
@@ -612,7 +708,7 @@ internal sealed class MenuPanel : LayeredForm
             int totalOpenMs = Math.Max(Motion.PanelOpenMs, maxStaggerWindow);
             if (now - _transitionStartMs < totalOpenMs)
             {
-                animating = true;
+                interactiveAnimating = true;
             }
             else
             {
@@ -624,9 +720,10 @@ internal sealed class MenuPanel : LayeredForm
         {
             double t = Math.Clamp((now - _transitionStartMs) / (double)Motion.PanelCloseMs, 0.0, 1.0);
             _panelProgress = 1.0 - Motion.EaseStandard(t);
+            interactiveDirty = true;
             if (t < 1.0)
             {
-                animating = true;
+                interactiveAnimating = true;
             }
             else
             {
@@ -641,7 +738,8 @@ internal sealed class MenuPanel : LayeredForm
         {
             double t = Math.Clamp((now - _logoHoverStartMs) / (double)Motion.LogoHoverMs, 0.0, 1.0);
             _logoHoverProgress = _logoHoverFrom + (_logoHoverTarget - _logoHoverFrom) * Motion.EaseStandard(t);
-            if (t < 1.0) animating = true;
+            interactiveDirty = true;
+            if (t < 1.0) interactiveAnimating = true;
             else
             {
                 _logoHoverProgress = _logoHoverTarget;
@@ -653,7 +751,8 @@ internal sealed class MenuPanel : LayeredForm
         {
             double t = Math.Clamp((now - _searchExpandStartMs) / (double)Motion.SearchExpandMs, 0.0, 1.0);
             _searchExpandProgress = _searchExpandFrom + (_searchExpandTarget - _searchExpandFrom) * Motion.EaseStandard(t);
-            if (t < 1.0) animating = true;
+            interactiveDirty = true;
+            if (t < 1.0) interactiveAnimating = true;
             else
             {
                 _searchExpandProgress = _searchExpandTarget;
@@ -661,22 +760,26 @@ internal sealed class MenuPanel : LayeredForm
             }
         }
 
-        // Animación suave de escala de iconos en hover (120 ms)
+        // Animación suave de escala de iconos en hover (120 ms), reutilizando listas scratch
         if (_itemHoverProgress.Count > 0)
         {
             double step = Math.Min(deltaMs, 100.0) / Motion.IconHoverMs;
             int hoveredItem = _hover >= HoverItemBase ? _hover - HoverItemBase : -1;
-            var toRemove = new List<int>();
-            var keys = new List<int>(_itemHoverProgress.Keys);
+            _hoverRemoveScratch.Clear();
+            _hoverKeysScratch.Clear();
+            foreach (int idx in _itemHoverProgress.Keys)
+                _hoverKeysScratch.Add(idx);
 
-            foreach (int idx in keys)
+            for (int i = 0; i < _hoverKeysScratch.Count; i++)
             {
+                int idx = _hoverKeysScratch[i];
                 double current = _itemHoverProgress[idx];
                 double target = idx == hoveredItem ? 1.0 : 0.0;
                 if (Math.Abs(current - target) < 0.005)
                 {
-                    if (target == 0.0) toRemove.Add(idx);
+                    if (target == 0.0) _hoverRemoveScratch.Add(idx);
                     else _itemHoverProgress[idx] = 1.0;
+                    interactiveDirty = true;
                 }
                 else
                 {
@@ -684,15 +787,56 @@ internal sealed class MenuPanel : LayeredForm
                         ? Math.Min(target, current + step)
                         : Math.Max(target, current - step);
                     _itemHoverProgress[idx] = next;
-                    animating = true;
+                    interactiveAnimating = true;
+                    interactiveDirty = true;
                 }
             }
 
-            foreach (int idx in toRemove) _itemHoverProgress.Remove(idx);
+            for (int i = 0; i < _hoverRemoveScratch.Count; i++)
+                _itemHoverProgress.Remove(_hoverRemoveScratch[i]);
         }
 
-        if (Visible) RenderFrame();
-        return animating;
+        bool snowActive = Visible && ShouldShowSnow;
+        if (snowActive)
+        {
+            if (interactiveAnimating || interactiveDirty)
+            {
+                double dt = _lastSnowStepMs > 0
+                    ? Math.Clamp((now - _lastSnowStepMs) / 1000.0, 0.0, 0.1)
+                    : 0.0;
+                _lastSnowStepMs = now;
+                _lastSnowRenderMs = now;
+                if (dt > 0.0) StepSnowflakes(dt);
+                if (Visible) RenderFrame();
+                return true;
+            }
+
+            if (now - _lastSnowRenderMs >= SnowIdleIntervalMs)
+            {
+                double dt = _lastSnowStepMs > 0
+                    ? Math.Clamp((now - _lastSnowStepMs) / 1000.0, 0.0, 0.1)
+                    : SnowIdleIntervalMs / 1000.0;
+                _lastSnowStepMs = now;
+                _lastSnowRenderMs = now;
+                StepSnowflakes(dt);
+                AmbientOnlyFrame = true;
+                if (Visible) RenderFrame();
+                return true;
+            }
+
+            SkipPresentThisFrame = true;
+            AmbientOnlyFrame = true;
+            return true;
+        }
+
+        if (interactiveDirty && Visible)
+        {
+            RenderFrame();
+            if (!interactiveAnimating)
+                Present();
+        }
+
+        return interactiveAnimating;
     }
 
     private void OnCaretTick(object? sender, EventArgs e)
@@ -1221,6 +1365,13 @@ internal sealed class MenuPanel : LayeredForm
                 g.TranslateTransform(-cx, -cy);
             }
 
+            // Nieve ligera navideña: recortada al interior del panel y SIEMPRE detrás de cabecera e iconos,
+            // sin invalidar jamás _chromeCache.
+            if (ShouldShowSnow)
+            {
+                DrawSnow(g, baseRect, progress);
+            }
+
             DrawHeader(g, baseRect, progress);
             DrawGrid(g, baseRect, progress, previewMode);
 
@@ -1271,6 +1422,110 @@ internal sealed class MenuPanel : LayeredForm
             Color.FromArgb(borderAlpha, _theme.Border),
             _theme.IsHighContrast ? Math.Max(1.5f, 1.5f * _scale) : 1f);
         g.DrawPath(borderPen, panelPath);
+    }
+
+    private void EnsureSnowInitialized()
+    {
+        if (!_snowInitialized)
+            InitializeSnowflakes();
+    }
+
+    private void InitializeSnowflakes()
+    {
+        const float goldenConjugate = 0.6180339887f;
+        for (int i = 0; i < MaxSnowflakes; i++)
+        {
+            float fx = ((i + 0.5f) / MaxSnowflakes + ((i * 7) % 5) * 0.013f) % 1.0f;
+            float fy = ((i * goldenConjugate) + 0.11f) % 1.0f;
+            float fSize = ((i * 5 + 3) % 11) / 10f;
+            float fSpeed = ((i * 3 + 1) % 13) / 12f;
+            float fDrift = ((i * 9 + 2) % 10) / 9f;
+            float durationSec = 8.0f + 6.0f * fSpeed; // 8 a 14 s por recorrido vertical completo
+
+            _snowflakes[i] = new Snowflake
+            {
+                NormalizedX = 0.06f + 0.88f * fx,
+                NormalizedY = 0.05f + 0.90f * fy,
+                SizeDip = 2.0f + 1.0f * fSize, // 2 a 3 DIP
+                FallSpeedPerSec = 1.0f / durationSec,
+                DriftAmpDip = 2.5f + 3.0f * fDrift,
+                DriftFreqRad = 0.65f + 0.55f * (1.0f - fSpeed),
+                DriftPhase = i * 1.15f,
+                Alpha = (byte)Math.Clamp((int)Math.Round(52 + 37 * fSize), 45, MaxSnowAlpha)
+            };
+        }
+        _snowElapsedSec = 0.0;
+        _snowInitialized = true;
+    }
+
+    private void StepSnowflakes(double deltaSeconds)
+    {
+        EnsureSnowInitialized();
+        _snowElapsedSec += deltaSeconds;
+        for (int i = 0; i < MaxSnowflakes; i++)
+        {
+            ref Snowflake flake = ref _snowflakes[i];
+            flake.NormalizedY += (float)(flake.FallSpeedPerSec * deltaSeconds);
+            if (flake.NormalizedY > 1.03f)
+                flake.NormalizedY -= 1.06f;
+        }
+    }
+
+    private void DrawSnow(Graphics g, RectangleF panelRect, double panelAlpha)
+    {
+        if (panelAlpha <= 0.01 || panelRect.Width <= 4f || panelRect.Height <= 4f) return;
+        EnsureSnowInitialized();
+
+        RectangleF innerClip = RectangleF.Inflate(panelRect, -1.5f, -1.5f);
+        if (innerClip.Width <= 2f || innerClip.Height <= 2f) return;
+
+        float clipRadius = Math.Max(0f, S(ThemePalette.PanelRadiusDip) - 1.5f);
+        Region prevClip = g.Clip;
+        using GraphicsPath clipPath = RoundedRectangle(innerClip, clipRadius);
+        using SolidBrush snowBrush = new(Color.White);
+        using SolidBrush? frostRimBrush = _theme.IsLight ? new SolidBrush(Color.Transparent) : null;
+        try
+        {
+            g.SetClip(clipPath, CombineMode.Intersect);
+
+            float padX = SFloat(8f);
+            float usableW = Math.Max(1f, panelRect.Width - padX * 2f);
+            float usableH = Math.Max(1f, panelRect.Height);
+
+            for (int i = 0; i < MaxSnowflakes; i++)
+            {
+                ref readonly Snowflake flake = ref _snowflakes[i];
+                int alpha = Math.Clamp((int)Math.Round(flake.Alpha * panelAlpha), 0, MaxSnowAlpha);
+                if (alpha <= 0) continue;
+
+                float sizePx = flake.SizeDip * _scale;
+                float driftPx = (float)Math.Sin(_snowElapsedSec * flake.DriftFreqRad + flake.DriftPhase)
+                                * flake.DriftAmpDip * _scale;
+                float cx = panelRect.X + padX + flake.NormalizedX * usableW + driftPx;
+                float cy = panelRect.Y + flake.NormalizedY * usableH;
+
+                // En modo claro (#F5F5F7), micro-contorno gris frío al <= 15 % para contraste sutil
+                if (frostRimBrush != null)
+                {
+                    int rimAlpha = Math.Clamp((int)Math.Round(34 * panelAlpha * (flake.Alpha / (double)MaxSnowAlpha)), 0, 38);
+                    if (rimAlpha > 0)
+                    {
+                        float rimPad = Math.Max(0.55f, 0.6f * _scale);
+                        frostRimBrush.Color = Color.FromArgb(rimAlpha, 0x6E, 0x7B, 0x8F);
+                        g.FillEllipse(frostRimBrush, cx - sizePx * 0.5f - rimPad, cy - sizePx * 0.5f - rimPad,
+                            sizePx + rimPad * 2f, sizePx + rimPad * 2f);
+                    }
+                }
+
+                snowBrush.Color = Color.FromArgb(alpha, 255, 255, 255);
+                g.FillEllipse(snowBrush, cx - sizePx * 0.5f, cy - sizePx * 0.5f, sizePx, sizePx);
+            }
+        }
+        finally
+        {
+            g.Clip = prevClip;
+            prevClip.Dispose();
+        }
     }
 
     private void DrawHeader(Graphics g, RectangleF panelRect, double panelAlpha)

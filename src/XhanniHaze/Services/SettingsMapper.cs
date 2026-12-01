@@ -92,6 +92,12 @@ internal static class SettingsMapper
     public static void ApplyCheckUpdates(SettingsModel settings, bool checkUpdates)
         => settings.CheckUpdates = checkUpdates;
 
+    public static bool GetSeasonalDecor(SettingsModel settings)
+        => settings.SeasonalDecor;
+
+    public static void ApplySeasonalDecor(SettingsModel settings, bool seasonalDecor)
+        => settings.SeasonalDecor = seasonalDecor;
+
     public static bool IsStartupEnabled(StartupMode mode)
         => mode != StartupMode.None;
 

@@ -39,6 +39,7 @@ internal sealed class SettingsWindow : Form
     private readonly HotkeyRecorderBox _hotkeyBox;
     private readonly Label _hotkeyErrorLabel;
     private readonly AppleSwitch _checkUpdatesSwitch;
+    private readonly AppleSwitch _seasonalDecorSwitch;
     private readonly SegmentedControl _panelSizeSeg;
     private readonly SegmentedControl _bubbleDelaySeg;
     private readonly AppleSwitch _hideDesktopSwitch;
@@ -53,6 +54,7 @@ internal sealed class SettingsWindow : Form
     private readonly Panel _rowStartupMethod;
     private readonly Panel _rowHotkey;
     private readonly Panel _rowCheckUpdates;
+    private readonly Panel _rowSeasonalDecor;
 
     private readonly Label _lblPanelTitle;
     private readonly SettingsCard _cardPanel;
@@ -133,6 +135,9 @@ internal sealed class SettingsWindow : Form
         _checkUpdatesSwitch = new AppleSwitch("Avisarme de versiones nuevas");
         _checkUpdatesSwitch.CheckedChanged += OnCheckUpdatesChanged;
 
+        _seasonalDecorSwitch = new AppleSwitch("Decoración navideña");
+        _seasonalDecorSwitch.CheckedChanged += OnSeasonalDecorChanged;
+
         _panelSizeSeg = new SegmentedControl(
             "Tamaño del panel",
             new[] { "Pequeño", "Mediano", "Grande" });
@@ -157,10 +162,12 @@ internal sealed class SettingsWindow : Form
         _rowHotkey = CreateRow("Atajo para abrir el panel", _hotkeyBox);
         _rowHotkey.Controls.Add(_hotkeyErrorLabel);
         _rowCheckUpdates = CreateRow("Avisarme de versiones nuevas", _checkUpdatesSwitch);
+        _rowSeasonalDecor = CreateRow("Decoración navideña", _seasonalDecorSwitch);
         _cardGeneral.Controls.Add(_rowStartup);
         _cardGeneral.Controls.Add(_rowStartupMethod);
         _cardGeneral.Controls.Add(_rowHotkey);
         _cardGeneral.Controls.Add(_rowCheckUpdates);
+        _cardGeneral.Controls.Add(_rowSeasonalDecor);
 
         // Sección: Panel
         _lblPanelTitle = CreateSectionTitle("PANEL");
@@ -196,8 +203,8 @@ internal sealed class SettingsWindow : Form
 
         _versionLabel = new Label
         {
-            Text = "Xhanni Haze 1.0.0 · GPLv3",
-            AccessibleName = "Xhanni Haze 1.0.0, licencia GPLv3",
+            Text = $"Xhanni Haze {UpdateChecker.CurrentAppVersion} · GPLv3",
+            AccessibleName = $"Xhanni Haze {UpdateChecker.CurrentAppVersion}, licencia GPLv3",
             AutoSize = true,
             BackColor = Color.Transparent,
             TextAlign = ContentAlignment.MiddleRight
@@ -270,6 +277,7 @@ internal sealed class SettingsWindow : Form
 
         _startupSwitch.ApplyTheme(theme, cardBack);
         _checkUpdatesSwitch.ApplyTheme(theme, cardBack);
+        _seasonalDecorSwitch.ApplyTheme(theme, cardBack);
         _hideDesktopSwitch.ApplyTheme(theme, cardBack);
         _hideTraySwitch.ApplyTheme(theme, cardBack);
 
@@ -312,6 +320,7 @@ internal sealed class SettingsWindow : Form
             _hotkeyBox.SetHotkeyText(SettingsMapper.FormatHotkey(s.Hotkey));
             ClearHotkeyError();
             _checkUpdatesSwitch.Checked = SettingsMapper.GetCheckUpdates(s);
+            _seasonalDecorSwitch.Checked = SettingsMapper.GetSeasonalDecor(s);
 
             _panelSizeSeg.SelectedIndex = (int)SettingsMapper.GetPanelSize(s);
             _bubbleDelaySeg.SelectedIndex = SettingsMapper.GetBubbleHideDelayIndex(s);
@@ -463,6 +472,14 @@ internal sealed class SettingsWindow : Form
         _onConfigMutated();
     }
 
+    private void OnSeasonalDecorChanged(object? sender, EventArgs e)
+    {
+        if (_syncing) return;
+        SettingsMapper.ApplySeasonalDecor(_config.Current.Settings, _seasonalDecorSwitch.Checked);
+        _config.Save();
+        _onConfigMutated();
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
@@ -534,7 +551,7 @@ internal sealed class SettingsWindow : Form
             // General
             _lblGeneralTitle.SetBounds(pad + S(8), y, cardW - S(16), titleH);
             y += titleH + S(4);
-            y = LayoutCard(_cardGeneral, pad, y, cardW, rowH, new[] { _rowStartup, _rowStartupMethod, _rowHotkey, _rowCheckUpdates });
+            y = LayoutCard(_cardGeneral, pad, y, cardW, rowH, new[] { _rowStartup, _rowStartupMethod, _rowHotkey, _rowCheckUpdates, _rowSeasonalDecor });
             y += gap;
 
             // Panel
