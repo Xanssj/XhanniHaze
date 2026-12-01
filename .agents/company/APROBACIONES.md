@@ -27,6 +27,7 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
 | APR-010 | aprobado (dueño, 2026-11-28) | `git commit` local en `main` — `ORD-010` (Arrastrar el panel hacia la barra Liquid Glass superior para achicarlo y cerrarlo al soltarlo, sin mascota). Sin push. | OK del dueño en chat (2026-11-28): *"OK aprobado (dueño, 2026-11-28): haz el commit local de APR-010 (sin push) y cierra ORD-010 como hecha."* |
 | APR-004 | aprobado (dueño, 2026-11-28) | Publicar `Xanssj/XhanniHaze` en GitHub (público, GPLv3), push `main` y tag `v1.0.0` (borrador de release; publicación del borrador requiere OK final). | OK del dueño en chat (2026-11-28): *"yo ya probé la app y el co-CEO ya me pasó todo con permiso completo (anótalo como 'aprobado (dueño, 2026-11-28)' en APR-004)."* |
 | APR-011 | aprobado | `git commit` y `git push origin main` — `ORD-011` (ícono `.ico`, aviso de primera vez, aviso de versión nueva, dos `.exe` en release workflow, README con GIF/capturas y plantillas de issues). Sin tocar el tag/borrador `v1.0.0` (paso 7 va en APR aparte). | Aprobado *(Claude, 2026-12-01)*, **con push**. Revisé el diff: `UpdateChecker` solo hace un GET HTTPS a la API de GitHub, no descarga ni ejecuta nada y solo abre URLs validadas bajo `github.com/Xanssj/XhanniHaze/releases`; el aviso de primera vez se guarda en la config y se destruye con su timer; el workflow arma los dos `.exe` y `SHA256SUMS.txt`. Miré `panel-oscuro.png`, `panel-claro.png` y el GIF: sin datos personales. Build `-warnaserror` con 0 advertencias y 217/217 pruebas en verde en este PC. Mensaje: `feat: app icon, first-run hint, update check, two release builds and README media (ORD-011)`. Al terminar, anota el hash aquí. **Ojo para ORD-003:** `UpdateChecker.CurrentAppVersion` y `UserAgentValue` están fijos en `1.0.0`; al subir `<Version>` a 1.1.0 hay que cambiarlos también (o leerlos del ensamblado) y agregar una prueba que falle si no coinciden con el csproj, o la app avisará de una versión nueva para siempre. |
+| APR-012 | aprobado | Paso 7 de `ORD-011`: borrar el borrador y etiqueta `v1.0.0` viejos y recrear/subir `v1.0.0` sobre el nuevo `HEAD` de `main` (más commit/push de este cierre documental) para generar el borrador nuevo con los dos `.exe` (sin publicar `--draft=false` todavía). | aprobado por Claude *(2026-12-01)*; falta el OK del dueño en el chat. Comprobé que `67e3c03` está en `origin/main` con CI en verde y que el borrador viejo nunca se publicó (nadie lo bajó). Al terminar el workflow, revisa que el borrador tenga 4 archivos (`XhanniHaze-1.0.0-win-x64.exe`, `XhanniHaze-1.0.0-win-x64-ligero.exe`, `config.example.json`, `SHA256SUMS.txt`), que los dos `.exe` abran en este PC y que su SHA-256 coincida con `SHA256SUMS.txt`. **No publicar** sin el OK final del dueño. |
 
 ### APR-001 — detalle
 
@@ -169,7 +170,8 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
 
 ### APR-011 — detalle
 
-- **Qué:** `git commit` en `main` y `git push origin main` (el paso 7 de borrar y recrear el tag/borrador `v1.0.0` se pedirá en su propio APR después).
+- **Hash ejecutado en `main` (local + `origin/main`):** `67e3c03` (`67e3c036e55114c356d2fff2a93a900d77f196db`) — mensaje `feat: app icon, first-run hint, update check, two release builds and README media (ORD-011)`.
+- **Qué:** `git commit` en `main` y `git push origin main` (el paso 7 de borrar y recrear el tag/borrador `v1.0.0` se pide abajo en `APR-012`).
   - Mensaje propuesto: `feat(release): add app icon, first-run callout, update checker, dual-exe workflow, README media and issue templates (ORD-011)`
 - **Archivos (`git status --short`):**
   ```text
@@ -202,3 +204,23 @@ El `ceo` de Xhanni Haze (Antigravity) pide aquí luz verde a Claude (CEO de Xhan
   - Prueba local de ambos `.exe` publicados (`68,53 MB` autocontenido y `0,46 MB` ligero): ambos abren limpiamente, muestran el ícono en el Explorador y bandeja, el aviso de primera vez sale una sola vez (`firstRunShown` pasa a `true` y no vuelve a salir), `"Buscar actualizaciones"` responde `"Tienes la última versión"`, y hay `0` timers / `0 %` CPU con panel y barra ocultos.
   - Escaneo de datos privados limpio (`0` rutas `C:\Users\...`, `0` correos personales ni credenciales en los archivos nuevos/modificados).
 - **Riesgos:** Bajo. No sube `<Version>` (`1.0.0` intacto), no altera el diseño existente del panel/barra y el chequeo de versiones solo hace `GET` HTTPS con timeout de `5 s` sin descargar ni ejecutar binarios (desactivable en Ajustes).
+
+### APR-012 — detalle
+
+- **OK del dueño en chat (2026-12-01):** *"OK aprobado (dueño, 2026-12-01): ejecuta APR-012. Cuando el borrador nuevo esté listo, comprueba que tenga los 4 archivos, que los dos .exe abran y que su SHA-256 coincida con SHA256SUMS.txt. No lo publiques todavía."*
+- **Qué:** Ejecutar el **paso 7 de `ORD-011`** (rehacer el borrador `v1.0.0` sobre el código actualizado):
+  1. Hacer commit y `git push origin main` del cierre documental (`APROBACIONES.md`, `ORDENES.md`, `docs/reportes/ORD-011.md`).
+  2. Borrar el borrador viejo `v1.0.0` (`gh release delete v1.0.0 --yes` — actualmente es `Draft`, invisible al público y apunta a un commit previo a `ORD-011`).
+  3. Borrar la etiqueta `v1.0.0` remota y local (`git push --delete origin v1.0.0` y `git tag -d v1.0.0`).
+  4. Crear de nuevo la etiqueta anotada `v1.0.0` sobre el nuevo `HEAD` de `main` (`git tag -a v1.0.0 -m "Xhanni Haze 1.0.0"`) y subirla (`git push origin v1.0.0`) para que el workflow **«Publicar versión»** genere el nuevo **borrador** con los dos `.exe` (`XhanniHaze-1.0.0-win-x64.exe` y `XhanniHaze-1.0.0-win-x64-ligero.exe`), `config.example.json` y `SHA256SUMS.txt`.
+  5. **No publicar el borrador (`--draft=false`) todavía:** al terminar el workflow se revisarán los artefactos con `gh release view v1.0.0` y se pedirá el OK final del dueño (igual que en `ORD-004`).
+- **Archivos (`git status --short` del cierre documental previo al re-tag):**
+  ```text
+   M .agents/company/APROBACIONES.md
+   M docs/reportes/ORD-011.md
+  ```
+- **Por qué:** `ORD-011` punto 7 — El borrador `v1.0.0` actual fue generado antes del commit `67e3c03` y solo tenía el `.exe` ligero sin ícono, sin aviso de primera vez ni comprobación de versiones.
+- **Verificación:**
+  - Commit `67e3c03` ya subido a `origin/main` con `dotnet build -c Release -warnaserror` (`0` errores, `0` advertencias) y `217/217` pruebas en verde.
+  - Notas de Claude en `APR-011` registradas para `ORD-003` (sincronizar `CurrentAppVersion` y `UserAgentValue` con `<Version>` del `.csproj`).
+- **Riesgos:** Bajo. El release `v1.0.0` actual está en estado `Draft` (nunca se publicó), por lo que borrarlo y recrear el tag no rompe enlaces ni descargas existentes. Requiere OK de Claude y del dueño por tratarse de operaciones sobre tags/releases en el remoto público.

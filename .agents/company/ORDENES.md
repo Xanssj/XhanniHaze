@@ -25,7 +25,7 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-008 | cancelada (decisión del dueño: la mascota pasa a la web) | **Arrastrar el panel hacia la mascota para achicarlo y cerrarlo al soltarlo (efecto absorción).** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-008.md` |
 | ORD-009 | hecha | **Revertir la mascota en `EdgeTab` y volver a la barra Liquid Glass + pulso Siri de `62b7682`.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-009.md` |
 | ORD-010 | hecha | **Arrastrar el panel hacia la barra Liquid Glass superior para achicarlo y cerrarlo al soltarlo.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-010.md` |
-| ORD-011 | en curso | **Dejar la 1.0.0 lista para quien la descubre en GitHub: capturas, versión autocontenida, aviso de primera vez, aviso de versión nueva, ícono y plantillas.** Detalle abajo. Va **antes** de terminar ORD-004: el borrador `v1.0.0` actual se rehace con esto incluido. | `docs/reportes/ORD-011.md` |
+| ORD-011 | hecha | **Dejar la 1.0.0 lista para quien la descubre en GitHub: capturas, versión autocontenida, aviso de primera vez, aviso de versión nueva, ícono y plantillas.** Detalle abajo. Va **antes** de terminar ORD-004: el borrador `v1.0.0` actual se rehace con esto incluido. | `docs/reportes/ORD-011.md` |
 
 ### ORD-001 — detalle
 
