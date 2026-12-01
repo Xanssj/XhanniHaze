@@ -93,6 +93,8 @@ internal static class Win32
     public const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
 
     // Mensajes Windows
+    public const int WM_MOUSEACTIVATE = 0x0021;
+    public const int MA_NOACTIVATE = 3;
     public const int WM_MOUSEMOVE = 0x0200;
     public const int WM_DROPFILES = 0x0233;
     public const int WM_HOTKEY = 0x0312;
@@ -247,6 +249,9 @@ internal static class Win32
     public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst,
         ref SIZE psize, IntPtr hdcSrc, ref POINT pptSrc, uint crKey,
         ref BLENDFUNCTION pblend, uint dwFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool DestroyIcon(IntPtr hIcon);
 
     [DllImport("gdi32.dll")]
     public static extern bool DeleteObject(IntPtr hObject);

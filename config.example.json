@@ -11,6 +11,8 @@
     "menuMaxHeightPx": 420,
     "desktopIconsVisible": false,
     "hideTrayOnFullscreen": true,
+    "firstRunShown": false,
+    "checkUpdates": true,
     "startup": "registry",
     "hotkey": {
       "modifiers": "Ctrl,Shift",

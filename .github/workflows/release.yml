@@ -20,7 +20,7 @@ jobs:
         run: |
           dotnet build XhanniHaze.sln -c Release -warnaserror
           dotnet test XhanniHaze.sln -c Release --no-build
-      - name: Compilar el ejecutable
+      - name: Compilar los dos ejecutables
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
@@ -28,15 +28,34 @@ jobs:
           $csproj = [xml](Get-Content src/XhanniHaze/XhanniHaze.csproj)
           $projVer = $csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
           if ($projVer -ne $ver) { throw "El tag $tag no coincide con <Version>$projVer</Version> del csproj" }
-          dotnet publish src/XhanniHaze/XhanniHaze.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o out
+
+          # 1. Autocontenido (recomendado: funciona sin instalar nada)
+          dotnet publish src/XhanniHaze/XhanniHaze.csproj -c Release -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -o out-sc
+
+          # 2. Ligero (requiere .NET 8 Desktop Runtime)
+          dotnet publish src/XhanniHaze/XhanniHaze.csproj -c Release -r win-x64 `
+            --self-contained false `
+            -p:PublishSingleFile=true `
+            -o out-ligero
+
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item out/XhanniHaze.exe "dist/XhanniHaze-$ver-win-x64.exe"
+          Copy-Item out-sc/XhanniHaze.exe "dist/XhanniHaze-$ver-win-x64.exe"
+          Copy-Item out-ligero/XhanniHaze.exe "dist/XhanniHaze-$ver-win-x64-ligero.exe"
           Copy-Item config.example.json dist/
-          Get-ChildItem dist -File | ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content dist/SHA256SUMS.txt
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content dist/SHA256SUMS.txt
       - name: Crear la release en borrador
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          gh release create $tag (Get-ChildItem dist -File).FullName --draft --title "Xhanni Haze $tag" --notes "Novedades en [CHANGELOG.md](CHANGELOG.md). Requiere Windows 10/11 x64 y el .NET 8 Desktop Runtime."
+          $ver = $tag.TrimStart('v')
+          $notes = "Recomendado: ``XhanniHaze-$ver-win-x64.exe`` (no necesita instalar nada). La versión «ligero» (``XhanniHaze-$ver-win-x64-ligero.exe``) necesita el .NET 8 Desktop Runtime.`n`nNovedades en [CHANGELOG.md](https://github.com/Xanssj/XhanniHaze/blob/$tag/CHANGELOG.md)."
+          gh release create $tag (Get-ChildItem dist -File).FullName --draft --title "Xhanni Haze $tag" --notes $notes

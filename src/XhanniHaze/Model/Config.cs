@@ -38,6 +38,8 @@ public sealed class SettingsModel
     public int MenuMaxHeightPx { get; set; } = 420;
     public bool DesktopIconsVisible { get; set; } = false;
     public bool HideTrayOnFullscreen { get; set; } = true;
+    public bool FirstRunShown { get; set; } = false;
+    public bool CheckUpdates { get; set; } = true;
     public StartupMode Startup { get; set; } = StartupMode.Registry;
     public HotkeyModel Hotkey { get; set; } = new();
     public FullscreenModel Fullscreen { get; set; } = new();

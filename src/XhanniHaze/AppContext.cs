@@ -24,13 +24,16 @@ internal sealed class AppContext : ApplicationContext
     private readonly FullscreenDetector _detector;
     private readonly TrayIcon _tray;
     private readonly Timer _watch = new();
+    private readonly CancellationTokenSource _shutdownCts = new();
     private SettingsWindow? _settingsWindow;
+    private FirstRunCallout? _firstRunCallout;
 
     private bool _fullscreen;
     private bool _locked;
     private bool _powerOff;
     private bool _suspended;
     private bool _panelDragging;
+    private bool _checkingUpdates;
     private bool _disposed;
     private float _scale = 1f;
     private string _hotkeySignature = string.Empty;
@@ -68,6 +71,7 @@ internal sealed class AppContext : ApplicationContext
 
         _tray.OpenMenu += ToggleMenu;
         _tray.ToggleDesktop += ToggleDesktopIcons;
+        _tray.CheckUpdatesRequested += OnCheckUpdatesRequested;
         _tray.OpenSettings += OpenSettingsWindow;
         _tray.Exit += ExitApp;
 
@@ -85,6 +89,9 @@ internal sealed class AppContext : ApplicationContext
         _detector.Start();
         _mouse.Install();
         _watch.Start();
+        EvaluateFullscreen();
+        ShowFirstRunCalloutIfNeeded();
+        StartAutoUpdateCheckIfDue();
         Services.DebugLog.Write("AppContext listo");
     }
 
@@ -137,6 +144,7 @@ internal sealed class AppContext : ApplicationContext
         if (_suspended)
         {
             _mouse.Uninstall();          // deja de escuchar la posición del cursor
+            DestroyFirstRunCallout();
             CloseMenu(immediate: true);
             _tab.HideTab(immediate: true);
             _tab.ReleaseResources();     // detiene animaciones y libera bitmaps
@@ -147,6 +155,7 @@ internal sealed class AppContext : ApplicationContext
         {
             _tray.SetSuspended(false);
             _mouse.Install();            // la pestaña reaparece al volver al borde
+            ShowFirstRunCalloutIfNeeded();
         }
     }
 
@@ -158,6 +167,8 @@ internal sealed class AppContext : ApplicationContext
         _tray.ApplyTheme(theme);
         if (_settingsWindow is { IsDisposed: false })
             _settingsWindow.ApplyTheme(theme);
+        if (_firstRunCallout is { IsDisposed: false })
+            _firstRunCallout.ApplyTheme(theme);
     }
 
     private void ApplyConfig()
@@ -229,6 +240,7 @@ internal sealed class AppContext : ApplicationContext
     private void ToggleMenu(bool fromTab)
     {
         if (_suspended) return;
+        DestroyFirstRunCallout();
         if (_menu.Visible)
         {
             if (_tab.Visible) _tab.HideTab();
@@ -389,6 +401,95 @@ internal sealed class AppContext : ApplicationContext
         return false;
     }
 
+    private void ShowFirstRunCalloutIfNeeded()
+    {
+        if (_disposed || _suspended || _config.Current.Settings.FirstRunShown) return;
+
+        _config.Current.Settings.FirstRunShown = true;
+        _config.Save();
+
+        RECT monitor = MonitorHelper.ForPoint(Cursor.Position);
+        _tab.ShowAt(monitor);
+
+        string message = SettingsMapper.BuildFirstRunMessage(_config.Current.Settings.Hotkey);
+        var callout = new FirstRunCallout();
+        callout.DismissRequested += DestroyFirstRunCallout;
+        _firstRunCallout = callout;
+        callout.ShowNearTopBar(monitor, _tab.CapsuleBottomOffset, message, _theme.Current, _scale);
+    }
+
+    private void DestroyFirstRunCallout()
+    {
+        FirstRunCallout? callout = _firstRunCallout;
+        if (callout == null) return;
+        _firstRunCallout = null;
+
+        callout.DismissRequested -= DestroyFirstRunCallout;
+        callout.StopAutoCloseTimer();
+        if (!callout.IsDisposed)
+        {
+            if (callout.Visible) callout.Hide();
+            callout.Dispose();
+        }
+    }
+
+    private void StartAutoUpdateCheckIfDue()
+    {
+        if (_disposed) return;
+        string stateFile = UpdateChecker.ResolveDefaultStateFilePath();
+        DateTimeOffset? lastCheckUtc = UpdateChecker.ReadLastCheckUtc(stateFile);
+        if (!UpdateChecker.ShouldAutoCheck(_config.Current.Settings.CheckUpdates, lastCheckUtc, DateTimeOffset.UtcNow))
+            return;
+
+        _ = CheckForUpdatesAsync(manual: false);
+    }
+
+    private void OnCheckUpdatesRequested()
+    {
+        if (_disposed) return;
+        _ = CheckForUpdatesAsync(manual: true);
+    }
+
+    private async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_disposed || _checkingUpdates) return;
+        _checkingUpdates = true;
+        try
+        {
+            UpdateCheckOutcome outcome = await UpdateChecker.CheckLatestAsync(
+                UpdateChecker.CurrentAppVersion,
+                _shutdownCts.Token);
+
+            if (_disposed || _shutdownCts.IsCancellationRequested) return;
+
+            if (outcome.Status is UpdateCheckStatus.UpToDate or UpdateCheckStatus.UpdateAvailable)
+            {
+                UpdateChecker.WriteLastCheckUtc(
+                    UpdateChecker.ResolveDefaultStateFilePath(),
+                    DateTimeOffset.UtcNow);
+            }
+
+            if (outcome.IsUpdateAvailable)
+            {
+                _tray.Balloon(
+                    "Xhanni Haze",
+                    $"Hay una versión nueva de Xhanni Haze ({outcome.DisplayTag})",
+                    clickUrl: outcome.ReleaseUrl);
+            }
+            else if (manual)
+            {
+                string message = outcome.IsUpToDate
+                    ? "Tienes la última versión"
+                    : "No se pudo buscar actualizaciones sin conexión.";
+                _tray.Balloon("Xhanni Haze", message);
+            }
+        }
+        finally
+        {
+            _checkingUpdates = false;
+        }
+    }
+
     private int S(int dip) => (int)Math.Round(dip * _scale);
 
     /// <summary>Objetos visuales que el hook debe considerar para hover y clics.</summary>
@@ -414,6 +515,8 @@ internal sealed class AppContext : ApplicationContext
         _config.Changed -= ApplyConfig;
         _theme.ThemeChanged -= ApplyTheme;
 
+        try { _shutdownCts.Cancel(); } catch { }
+
         _watch.Stop();
         _detector.Stop();
         _mouse.Dispose();
@@ -434,11 +537,13 @@ internal sealed class AppContext : ApplicationContext
         _menu.LocationChanged -= OnWindowGeometryChanged;
         _menu.SizeChanged -= OnWindowGeometryChanged;
 
+        DestroyFirstRunCallout();
         _settingsWindow?.Dispose();
         _settingsWindow = null;
         _tab.Dispose();
         _menu.Dispose();
         _tray.Dispose();
+        _shutdownCts.Dispose();
     }
 
     protected override void Dispose(bool disposing)

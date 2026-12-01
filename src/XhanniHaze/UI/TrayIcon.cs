@@ -1,35 +1,40 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
-using XhanniHaze.Model;
+using XhanniHaze.Services;
 
 namespace XhanniHaze.UI;
 
 internal sealed class TrayIcon : IDisposable
 {
-    private static readonly Bitmap IconBitmap = CreateIconBitmap();
-    private static readonly Icon AppIcon = Icon.FromHandle(IconBitmap.GetHicon());
-
+    private readonly Icon _trayIcon;
     private readonly NotifyIcon _notify;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _openItem;
     private readonly ToolStripMenuItem _desktopItem;
+    private readonly ToolStripMenuItem _checkUpdatesItem;
     private readonly ToolStripMenuItem _settingsItem;
     private readonly ToolStripMenuItem _exitItem;
 
     private ThemePalette _theme = ThemeService.ReadFromSystem();
     private bool _hideOnFullscreen = true;
+    private string? _pendingReleaseUrl;
 
     public event Action? OpenMenu;
     public event Action? ToggleDesktop;
+    public event Action? CheckUpdatesRequested;
     public event Action? OpenSettings;
     public event Action? Exit;
 
     internal ContextMenuStrip Menu => _menu;
+    internal Icon CurrentIcon => _trayIcon;
+    internal string? PendingReleaseUrl => _pendingReleaseUrl;
 
     public TrayIcon()
     {
-        _notify = new NotifyIcon { Icon = AppIcon, Text = "Xhanni Haze", Visible = true };
+        _trayIcon = AppIconLoader.LoadSmallIcon();
+        _notify = new NotifyIcon { Icon = _trayIcon, Text = "Xhanni Haze", Visible = true };
 
         _menu = new ContextMenuStrip
         {
@@ -39,12 +44,14 @@ internal sealed class TrayIcon : IDisposable
 
         _openItem = CreateItem("Abrir panel", (_, _) => OpenMenu?.Invoke());
         _desktopItem = CreateItem("Ocultar iconos del escritorio", (_, _) => ToggleDesktop?.Invoke());
+        _checkUpdatesItem = CreateItem("Buscar actualizaciones", (_, _) => CheckUpdatesRequested?.Invoke());
         _settingsItem = CreateItem("Ajustes…", (_, _) => OpenSettings?.Invoke());
         _exitItem = CreateItem("Salir de Xhanni Haze", (_, _) => Exit?.Invoke());
 
         _menu.Items.Add(_openItem);
         _menu.Items.Add(_desktopItem);
         _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(_checkUpdatesItem);
         _menu.Items.Add(_settingsItem);
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(_exitItem);
@@ -52,7 +59,8 @@ internal sealed class TrayIcon : IDisposable
         ApplyTheme(_theme);
 
         _notify.ContextMenuStrip = _menu;
-        _notify.DoubleClick += (_, _) => OpenMenu?.Invoke();
+        _notify.DoubleClick += OnNotifyDoubleClick;
+        _notify.BalloonTipClicked += OnBalloonTipClicked;
     }
 
     public void ApplyTheme(ThemePalette theme)
@@ -80,20 +88,56 @@ internal sealed class TrayIcon : IDisposable
         _notify.Visible = !suspended || !_hideOnFullscreen;
     }
 
-    public void Balloon(string title, string text, bool silent = false)
+    public void Balloon(string title, string text, bool silent = false, string? clickUrl = null)
     {
-        if (!_notify.Visible) return;
-        _notify.ShowBalloonTip(2500, title, text, ToolTipIcon.None);
+        if (!_notify.Visible)
+        {
+            _pendingReleaseUrl = null;
+            return;
+        }
+
+        _pendingReleaseUrl = UpdateChecker.IsSafeReleaseUrl(clickUrl) ? clickUrl!.Trim() : null;
+        int timeoutMs = _pendingReleaseUrl != null ? 4000 : 2500;
+        _notify.ShowBalloonTip(timeoutMs, title, text, ToolTipIcon.None);
         if (silent) _notify.Text = "Xhanni Haze";
+    }
+
+    internal bool OpenPendingReleaseUrl()
+    {
+        string? url = _pendingReleaseUrl;
+        if (!UpdateChecker.IsSafeReleaseUrl(url)) return false;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = url!,
+                UseShellExecute = true
+            });
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public void Dispose()
     {
+        _notify.DoubleClick -= OnNotifyDoubleClick;
+        _notify.BalloonTipClicked -= OnBalloonTipClicked;
         _notify.Visible = false;
         _menu.Dispose();
         _notify.Dispose();
+        _trayIcon.Dispose();
         GC.SuppressFinalize(this);
     }
+
+    private void OnNotifyDoubleClick(object? sender, EventArgs e)
+        => OpenMenu?.Invoke();
+
+    private void OnBalloonTipClicked(object? sender, EventArgs e)
+        => OpenPendingReleaseUrl();
 
     private static ToolStripMenuItem CreateItem(string text, EventHandler onClick)
         => new(text, null, onClick) { AccessibleName = text };
@@ -111,29 +155,6 @@ internal sealed class TrayIcon : IDisposable
                 ApplyItemTheme(menuItem.DropDownItems, theme);
             }
         }
-    }
-
-    private static Bitmap CreateIconBitmap()
-    {
-        var bitmap = new Bitmap(32, 32, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (Graphics g = Graphics.FromImage(bitmap))
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using var path = new GraphicsPath();
-            path.AddArc(2, 2, 28, 28, 180, 90);
-            path.AddArc(2, 2, 28, 28, 270, 90);
-            path.AddArc(2, 2, 28, 28, 0, 90);
-            path.AddArc(2, 2, 28, 28, 90, 90);
-            path.CloseFigure();
-            using var brush = new LinearGradientBrush(new Rectangle(2, 2, 28, 28),
-                Color.FromArgb(41, 151, 255), Color.FromArgb(0, 113, 227), 45f);
-            g.FillPath(brush, path);
-            using var font = new Font("Segoe UI", 16f, FontStyle.Bold);
-            using var text = new SolidBrush(Color.White);
-            using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-            g.DrawString("X", font, text, new RectangleF(2, 2, 28, 28), fmt);
-        }
-        return bitmap;
     }
 
     private sealed class ThemedColorTable : ProfessionalColorTable

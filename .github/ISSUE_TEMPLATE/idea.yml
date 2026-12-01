@@ -1,0 +1,19 @@
+name: Proponer una idea
+description: Sugiere una mejora o función útil manteniendo Xhanni Haze liviana.
+title: "[Idea]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría que hiciera Xhanni Haze?
+      description: Describe la idea de forma simple.
+    validations:
+      required: true
+  - type: textarea
+    id: uso
+    attributes:
+      label: ¿Para qué la usarías?
+      description: Cuéntanos en qué situación del día a día te ayudaría.
+    validations:
+      required: true

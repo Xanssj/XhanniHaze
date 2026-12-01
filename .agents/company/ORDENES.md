@@ -25,6 +25,7 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-008 | cancelada (decisión del dueño: la mascota pasa a la web) | **Arrastrar el panel hacia la mascota para achicarlo y cerrarlo al soltarlo (efecto absorción).** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-008.md` |
 | ORD-009 | hecha | **Revertir la mascota en `EdgeTab` y volver a la barra Liquid Glass + pulso Siri de `62b7682`.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-009.md` |
 | ORD-010 | hecha | **Arrastrar el panel hacia la barra Liquid Glass superior para achicarlo y cerrarlo al soltarlo.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-010.md` |
+| ORD-011 | en curso | **Dejar la 1.0.0 lista para quien la descubre en GitHub: capturas, versión autocontenida, aviso de primera vez, aviso de versión nueva, ícono y plantillas.** Detalle abajo. Va **antes** de terminar ORD-004: el borrador `v1.0.0` actual se rehace con esto incluido. | `docs/reportes/ORD-011.md` |
 
 ### ORD-001 — detalle
 
@@ -302,3 +303,42 @@ Pedido del dueño (2026-11-28): conservar el gesto de **arrastrar el panel hacia
    - Al soltar fuera: el panel vuelve a escala `1.0` y opacidad normal, y la barra se oculta limpiamente.
    - Invariante 6: `0` timers y `0 %` CPU cuando panel y barra están ocultos o suspendidos.
 3. **Compuerta de calidad:** pruebas unitarias (`DragAbsorptionTests.cs`), `dotnet build XhanniHaze.sln -c Release -warnaserror` (0 errores, 0 advertencias), `dotnet test XhanniHaze.sln -c Release` en verde, informe `docs/reportes/ORD-010.md` y **`APR-010`** pidiendo el OK al dueño antes del commit local (sin push).
+
+### ORD-011 — detalle
+
+Pedido del dueño (2026-11-30): que la 1.0.0 quede "perfecta para subir a GitHub". El diseño **no se toca**; lo que falta es lo que nota alguien que encuentra la app en GitHub y no la conoce. Todo entra en la **1.0.0** (no subir `<Version>`).
+
+1. **Ícono de la app.** Hoy el `.exe` no tiene `<ApplicationIcon>` y sale con el ícono genérico. Crear `src/XhanniHaze/Assets/XhanniHaze.ico` desde el logo vectorial de Xhanni Studios que ya dibuja la app (tamaños 16, 24, 32, 48, 64 y 256 px, fondo transparente), declararlo en `XhanniHaze.csproj` y usar el mismo ícono en la bandeja.
+2. **Aviso de primera vez.** La primera vez que se abre la app (nada guardado en la configuración), mostrar **una sola vez** un globo de la bandeja o una burbuja discreta junto a la barra Liquid Glass: *"Xhanni Haze está arriba: pasa el cursor por el borde superior o pulsa Ctrl+Shift+Espacio."* El atajo se lee de `Settings.Hotkey` (no escribirlo fijo). Guardar `FirstRunShown = true` en la configuración y no volver a mostrarlo. Respetar Alto Contraste y reducir movimiento. Agregar la clave a `config.example.json`.
+3. **Aviso de versión nueva.**
+   - Al arrancar (y como máximo una vez cada 24 h), consultar `https://api.github.com/repos/Xanssj/XhanniHaze/releases/latest` por HTTPS, con timeout corto y sin bloquear el arranque. Sin conexión, no hacer nada y no mostrar errores.
+   - Si `tag_name` es mayor que la versión de la app, mostrar un globo de la bandeja: *"Hay una versión nueva de Xhanni Haze (vX.Y.Z)"*. Al hacer clic, abrir la página de la versión en el navegador.
+   - Agregar en el menú de la bandeja el elemento **"Buscar actualizaciones"**, y en Ajustes un interruptor **"Avisarme de versiones nuevas"** (encendido por defecto).
+   - **Nunca descargar ni ejecutar nada por sí sola**: solo avisa. No se envía ningún dato del usuario, solo la petición GET.
+   - La comparación de versiones va en una función pura con pruebas unitarias (`1.0.0 < 1.0.1 < 1.1.0`, etiquetas con `v`, valores inválidos = no avisar).
+4. **Dos `.exe` en cada versión** (`.github/workflows/release.yml`; cambiar este workflow está autorizado por esta orden):
+   - `XhanniHaze-<versión>-win-x64.exe`: **autocontenido**, de un solo archivo (`--self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true`). Funciona sin instalar nada.
+   - `XhanniHaze-<versión>-win-x64-ligero.exe`: el actual (`--self-contained false`), para quien ya tiene el .NET 8 Desktop Runtime.
+   - `SHA256SUMS.txt` con los dos archivos y `config.example.json`.
+   - Actualizar el texto de las notas del borrador: *"Recomendado: XhanniHaze-<versión>-win-x64.exe (no necesita instalar nada). La versión «ligero» necesita el .NET 8 Desktop Runtime."*
+   - Comprobar en local que los dos `.exe` abren en este PC antes de pedir el APR.
+5. **README que se entienda en 5 segundos.**
+   - Arriba de todo, un **GIF corto** (≤ 10 s, ≤ 5 MB): pasar el cursor por el borde superior, abrir el panel, buscar con la lupa, abrir algo y cerrar arrastrando el panel hacia la barra.
+   - Después, **2 capturas**: panel en modo oscuro y en modo claro.
+   - Guardar todo en `docs/media/` (no en `docs/reportes/assets/`, que está ignorado). Las capturas **no pueden mostrar datos personales**: usar una configuración de ejemplo con apps comunes, sin nombres de usuario, rutas de `C:\Users\...` ni archivos privados.
+   - Sección **Descargar**: cuál `.exe` elegir (autocontenido o ligero).
+   - Sección **"Windows dice «Windows protegió tu PC»"**: la app no tiene firma comercial; explicar *Más información → Ejecutar de todas formas* y cómo comprobar el `SHA256SUMS.txt` con `Get-FileHash`.
+   - Mencionar el atajo `Ctrl+Shift+Espacio` y cómo cambiarlo en Ajustes.
+6. **Plantillas de GitHub** en `.github/ISSUE_TEMPLATE/`:
+   - `reportar-problema.yml`: versión de Xhanni Haze, versión de Windows, qué pasó, qué esperabas, pasos y captura opcional.
+   - `idea.yml`: qué te gustaría y para qué lo usarías.
+   - `config.yml`: `blank_issues_enabled: false` y un enlace al Discord `https://discord.gg/QKmUekvX2X` para dudas.
+7. **Rehacer el borrador `v1.0.0`.** El borrador actual apunta a un commit viejo. Con el OK del dueño en un APR:
+   - Borrar el borrador `v1.0.0` (`gh release delete v1.0.0 --yes`; es un borrador, nadie lo ve) y la etiqueta (`git push --delete origin v1.0.0` y `git tag -d v1.0.0`).
+   - Crear la etiqueta de nuevo sobre el commit final y subirla, para que el workflow arme el borrador nuevo con los dos `.exe`.
+   - **Publicar el borrador solo con el OK del dueño**, igual que en ORD-004.
+8. **Compuerta de calidad:**
+   - `dotnet build XhanniHaze.sln -c Release -warnaserror` con 0 errores y 0 advertencias, y `dotnet test XhanniHaze.sln -c Release` en verde.
+   - Prueba manual en este PC: ícono en el explorador y en la bandeja; el aviso de primera vez sale una vez y no vuelve; "Buscar actualizaciones" responde "Tienes la última versión"; los dos `.exe` abren.
+   - Invariante 6: `0` timers y `0 %` CPU con panel y barra ocultos. La revisión de versiones no deja timers corriendo.
+   - Informe `docs/reportes/ORD-011.md` con el GIF y las capturas enlazadas. **`APR-011`** pide el OK para el commit **y el push** a `main` (el repo ya es público), y el paso 7 va en su propio APR.

@@ -86,6 +86,12 @@ internal static class SettingsMapper
     public static void ApplyHideTrayOnFullscreen(SettingsModel settings, bool hideTray)
         => settings.HideTrayOnFullscreen = hideTray;
 
+    public static bool GetCheckUpdates(SettingsModel settings)
+        => settings.CheckUpdates;
+
+    public static void ApplyCheckUpdates(SettingsModel settings, bool checkUpdates)
+        => settings.CheckUpdates = checkUpdates;
+
     public static bool IsStartupEnabled(StartupMode mode)
         => mode != StartupMode.None;
 
@@ -112,6 +118,30 @@ internal static class SettingsMapper
 
     public static string FormatHotkey(HotkeyModel? hotkey)
         => FormatHotkey(hotkey?.Modifiers, hotkey?.Key);
+
+    /// <summary>Formatea un atajo en versión compacta sin espacios alrededor de '+' (ej. "Ctrl+Shift+Espacio").</summary>
+    public static string FormatHotkeyCompact(string? modifiers, string? key)
+    {
+        uint modBits = HotkeySpec.ParseModifiers(modifiers);
+        var parts = new List<string>(4);
+        if ((modBits & HotkeySpec.Ctrl) != 0) parts.Add("Ctrl");
+        if ((modBits & HotkeySpec.Shift) != 0) parts.Add("Shift");
+        if ((modBits & HotkeySpec.Alt) != 0) parts.Add("Alt");
+        if ((modBits & HotkeySpec.Win) != 0) parts.Add("Win");
+
+        Keys parsedKey = HotkeySpec.ParseKey(key);
+        parts.Add(FormatKeyName(parsedKey));
+        return string.Join("+", parts);
+    }
+
+    public static string FormatHotkeyCompact(HotkeyModel? hotkey)
+    {
+        HotkeyModel effective = hotkey ?? new HotkeyModel();
+        return FormatHotkeyCompact(effective.Modifiers, effective.Key);
+    }
+
+    public static string BuildFirstRunMessage(HotkeyModel? hotkey)
+        => $"Xhanni Haze está arriba: pasa el cursor por el borde superior o pulsa {FormatHotkeyCompact(hotkey)}.";
 
     /// <summary>
     /// Valida una pulsación capturada por el grabador de atajos.

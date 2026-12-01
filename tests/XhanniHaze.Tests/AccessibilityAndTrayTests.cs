@@ -98,6 +98,7 @@ public sealed class AccessibilityAndTrayTests
             {
                 "Abrir panel",
                 "Ocultar iconos del escritorio",
+                "Buscar actualizaciones",
                 "Ajustes…",
                 "Salir de Xhanni Haze"
             },

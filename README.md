@@ -1,169 +1,77 @@
 # Xhanni Haze
 
-Utilidad local para Windows de **Xhanni Studios** que mantiene el escritorio limpio y muestra **solo los elementos
-que hay realmente en él** en una cuadrícula compacta de iconos, que aparece desde el borde superior.
+**Tus iconos del escritorio en un panel limpio que baja desde el borde superior, sin minimizar nada.** Gratis, liviana y de código abierto (GPLv3) para Windows 10 y 11.
 
-- **Burbuja superior:** sube el cursor al **centro del borde superior** (`y = 0`, configurable) → aparece una burbuja alargada y translúcida, centrada en ese monitor, con cristal suave y un resplandor perimetral muy tenue que responde al hover. Al sacar el cursor se desvanece gradualmente en lugar de desaparecer de golpe; haz clic para desplegar el menú. El resto del borde no activa nada.
-- **Cuadrícula de iconos:** solo programas, accesos directos, carpetas y archivos del escritorio del usuario y del público, con su nombre debajo y sin la flecha de acceso directo.
-- **Buscador:** el logo de Xhanni Studios, arriba a la izquierda, se convierte en lupa al pasar el cursor. Haz clic, pulsa `Ctrl+F` o empieza a escribir para filtrar los iconos (sin importar mayúsculas ni tildes). `Enter` abre el primer resultado y `Esc` borra o cierra la búsqueda.
-- **Controles mínimos:** en la cabecera, Ocultar/Mostrar iconos del escritorio y Cerrar. El resto de acciones están en la bandeja.
-- **Diseño:** sigue el modo claro u oscuro de Windows, con material translúcido, animaciones suaves y foco de teclado visible. Respeta los ajustes de Windows de transparencia, animaciones y alto contraste.
-- **Scroll fluido:** la rueda del ratón desplaza la cuadrícula; los iconos se extraen del Shell y se cachean, por lo que no se pierde tiempo al volver sobre celdas ya vistas.
-- **Atajo global:** `Ctrl + Shift + Space` abre/cierra el menú; `Esc` lo cierra. Configurable en `config.json`.
-- **Cero desperdicio en pantalla completa:** si la ventana activa cubre el monitor (juego exclusivo, *borderless*, F11), se desinstala el hook del ratón, se ocultan y liberan las ventanas y se detiene todo dibujo. Quedan solo un `WinEvent` y un timer de 750 ms para detectar la salida.
-- **Arranque silencioso:** sin ventanas al iniciar sesión; solo el icono de bandeja (oculto en pantalla completa si se configura).
+![Demostración de Xhanni Haze](docs/media/demo.gif)
+
+| Modo oscuro | Modo claro |
+| :---: | :---: |
+| ![Panel en modo oscuro](docs/media/panel-oscuro.png) | ![Panel en modo claro](docs/media/panel-claro.png) |
+
+## Qué hace
+
+- **Barra Liquid Glass arriba:** acerca el cursor al centro del borde superior (o pulsa **`Ctrl+Shift+Espacio`**) para abrir el panel sobre cualquier ventana.
+- **Buscador instantáneo:** pasa por el logo de Xhanni Studios (arriba a la izquierda), haz clic en la lupa o empieza a escribir para filtrar sin importar mayúsculas ni tildes; `Enter` abre el primer resultado.
+- **Escritorio despejado en un clic:** oculta o vuelve a mostrar los iconos reales del escritorio desde el botón del ojo o desde la bandeja, sin mover ni borrar tus archivos.
+- **Cierre rápido:** pulsa `Esc`, haz clic fuera o arrastra el panel hacia la barra superior para guardarlo.
+- **Ajustes visuales sin editar archivos:** desde el icono de la bandeja abre **Ajustes…** para cambiar el atajo (por defecto `Ctrl+Shift+Espacio`), el tamaño del panel, el inicio con Windows o los avisos de versiones nuevas.
+- **Cero gasto en juegos y pantalla completa:** cuando una app o juego ocupa la pantalla completa, desinstala el hook del ratón y no consume CPU.
 
 ## Descargar
 
-Baja el `.exe` de la última versión en [Releases](https://github.com/Xanssj/XhanniHaze/releases/latest) y ejecútalo: no necesita instalación. Cada versión trae `SHA256SUMS.txt` para verificar el archivo.
+Descarga la última versión desde [**Releases**](https://github.com/Xanssj/XhanniHaze/releases/latest) y ejecútala directamente (no requiere instalador ni permisos de administrador):
 
-## Requisitos
+| Archivo | Para quién es |
+| :--- | :--- |
+| **`XhanniHaze-1.0.0-win-x64.exe`** *(Recomendado)* | **Versión autocontenida.** Incluye todo lo necesario: descárgala y ábrela sin instalar nada más. |
+| **`XhanniHaze-1.0.0-win-x64-ligero.exe`** | **Versión ligera.** Pesa mucho menos, pensada para quien ya tiene instalado el [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0). |
 
-- Windows 10/11 (x64).
-- **.NET 8 Desktop Runtime** (`Microsoft.WindowsDesktop.App 8.x`). No se necesita SDK para ejecutar.
+## Windows dice «Windows protegió tu PC»
 
-## Compilar
+Xhanni Haze es un proyecto gratuito y de código abierto y no cuenta con un certificado comercial de firma de código, por lo que SmartScreen puede mostrar este aviso la primera vez que abres el `.exe`:
 
-Con .NET 8 SDK:
+1. Haz clic en **Más información**.
+2. Pulsa **Ejecutar de todas formas**.
 
-```powershell
-dotnet build XhanniHaze.sln -c Release
-```
-
-Publicar como un único ejecutable (recomendado):
-
-```powershell
-dotnet publish src\XhanniHaze\XhanniHaze.csproj -c Release `
-  -r win-x64 --self-contained false `
-  -p:PublishSingleFile=true `
-  -o "$env:LOCALAPPDATA\XhanniHaze"
-```
-
-Para un exe totalmente autocontenido (≈70 MB, sin runtime previo), cambia
-`--self-contained false` por `--self-contained true`.
-
-Ejecutar:
+Si quieres comprobar que el ejecutable descargado es exactamente el que compiló GitHub Actions, descarga también `SHA256SUMS.txt` en la misma carpeta y ejecuta en PowerShell:
 
 ```powershell
-& "$env:LOCALAPPDATA\XhanniHaze\XhanniHaze.exe"
+Get-FileHash .\XhanniHaze-1.0.0-win-x64.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
 ```
 
-## Arranque automático
+Ambos códigos SHA-256 deben coincidir letra por letra.
 
-Hay **tres modos**, elegibles en la bandeja (*Iniciar con Windows*: Al iniciar sesión, Con el Programador de tareas o No) o en `config.json`:
+## Uso rápido y configuración
 
-```json
-"startup": "registry"
-```
+- **Abrir / cerrar el panel:** acerca el cursor al centro del borde superior o pulsa **`Ctrl+Shift+Espacio`**. Para cambiar el atajo, haz clic derecho en el icono de Xhanni Haze en la bandeja del sistema → **Ajustes…** → **Atajo para abrir el panel**.
+- **Datos locales:** la configuración se guarda en `%LOCALAPPDATA%\XhanniHaze\config.json` (o junto al `.exe` si colocas un `config.json` ahí para modo portátil). Puedes usar [`config.example.json`](config.example.json) como referencia avanzada.
+- **Diagnóstico opcional:** el registro está apagado por defecto; define `XHANNIHAZE_DEBUG=1` antes de iniciar si necesitas generar `%LOCALAPPDATA%\XhanniHaze\debug.log`.
 
-| Modo | Nombre | Descripción |
-|---|---|---|
-| `registry` | Registro de usuario | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, sin permisos de administrador (por defecto) |
-| `task` | Programador de tareas | Tarea `XhanniHaze` con trigger `ONLOGON`, nivel `LIMITED` |
-| `none` | Desactivado | Sin arranque automático |
+## Compilar desde el código fuente
 
-Aplicar el modo actual sin abrir la interfaz:
+Requiere Windows 10/11 (x64) y el **.NET 8 SDK**:
 
 ```powershell
-& "$env:LOCALAPPDATA\XhanniHaze\XhanniHaze.exe" --install-autostart
+dotnet build XhanniHaze.sln -c Release -warnaserror
+dotnet test XhanniHaze.sln -c Release
 ```
 
-El resultado se escribe en `%LOCALAPPDATA%\XhanniHaze\autostart.log`. Cambiar de modo
-desinstala automáticamente el anterior (incluyendo entradas heredadas de `CleanDesk`) para no duplicar arranques.
-
-Equivalente manual para el registro:
+Publicar el ejecutable autocontenido de un solo archivo:
 
 ```powershell
-$p = "$env:LOCALAPPDATA\XhanniHaze\XhanniHaze.exe"
-New-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" `
-  -Name XhanniHaze -Value "`"$p`" --minimized" -PropertyType String -Force
+dotnet publish src\XhanniHaze\XhanniHaze.csproj -c Release -r win-x64 `
+  --self-contained true -p:PublishSingleFile=true `
+  -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
+  -o publish
 ```
 
-Equivalente manual para la tarea programada:
+## Contribuir y soporte
 
-```powershell
-$p = "$env:LOCALAPPDATA\XhanniHaze\XhanniHaze.exe"
-$a = New-ScheduledTaskAction -Execute $p -Argument '--minimized'
-$t = New-ScheduledTaskTrigger -AtLogOn
-$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
-Register-ScheduledTask -TaskName XhanniHaze -Action $a -Trigger $t -Settings $s -Force
-```
-
-## Configuración
-
-Ruta: `%LOCALAPPDATA%\XhanniHaze\config.json`. Si existe un `config.json` junto al `.exe`,
-se usa ese (modo portátil). Si ya existía una configuración previa en `%LOCALAPPDATA%\CleanDesk\config.json`
-y aún no existe la nueva, se copia automáticamente al iniciar sin borrar la original. Copia `config.example.json` como punto de partida.
-
-- **Contenido:** el menú se construye al abrir con los elementos actuales del escritorio;
-  no hay que configurar una lista. Los elementos ocultos y `desktop.ini` se omiten.
-- **Categorías antiguas:** el array `categories` de `config.json` se conserva en el archivo
-  para no perder datos, pero la interfaz ya no lo utiliza.
-- **Interacción:** clic o `Enter` en un icono lo abre con su aplicación asociada; las flechas
-  mueven la selección y la rueda desplaza la cuadrícula.
-- **Recarga en caliente:** al guardar el JSON se recarga en 300 ms sin reiniciar. Si el JSON
-  es inválido, se conserva la última configuración válida y se avisa en la bandeja.
-- **Tema:** sigue el modo claro u oscuro de Windows en vivo, con los colores de Xhanni Studios,
-  bordes redondeados, transparencia per-píxel sin halo y transiciones cortas.
-- **Iconos:** se obtienen con `SHGetFileInfo` (sin la flecha de acceso directo) y se
-  cachean por ruta y tamaño. Solo se extraen los visibles.
-
-Opciones principales:
-
-| Clave | Default | Significado |
-|---|---:|---|
-| `edgeHeightPx` | 4 | Alto de la franja superior sensible (DIP) |
-| `edgeZoneWidthPx` | 240 | Ancho de la zona **central** que activa la pestaña (DIP) |
-| `tabWidthPx` / `tabHeightPx` | 160 / 16 | Tamaño de la burbuja (DIP) |
-| `tabOpacity` | 0.42 | Opacidad de la burbuja |
-| `panelOpacity` | 0.96 | Opacidad del panel |
-| `hideTabAfterMs` | 2500 | Autoocultado de la burbuja (con fade-out) |
-| `menuWidthPx` / `menuMaxHeightPx` | 520 / 420 | Tamaño máximo del menú (DIP); crece solo lo necesario |
-| `desktopIconsVisible` | false | Estado de los iconos del escritorio al arrancar |
-| `hideTrayOnFullscreen` | true | Oculta también el icono de bandeja en pantalla completa |
-| `fullscreen.minCoverage` | 0.98 | Porcentaje mínimo del monitor cubierto |
-| `fullscreen.tolerancePx` | 2 | Tolerancia de borde |
-| `fullscreen.checkMs` | 750 | Intervalo del único timer (detección de salida) |
-
-## Detalles técnicos
-
-- C# / .NET 8 + WinForms como contenedor de `HWND`; dibujo propio con GDI+ y
-  `UpdateLayeredWindow` (alpha por píxel: las zonas transparentes no capturan clics).
-  El bitmap se convierte con `GetHbitmap(Color.Transparent)` para que los píxeles `A=0`
-  tengan RGB=0; el `GetHbitmap()` simple mezcla gris claro y produce halo en las esquinas.
-  El fondo cristalino se captura una sola vez antes de mostrar cada ventana, se desenfoca
-  por downscale/upscale y se recorta con una máscara alfa anti-aliased; no se captura en
-  cada frame ni durante la suspensión.
-- `WH_MOUSE_LL` con callback O(1) que solo hace `PostMessage`. Además de detectar la zona
-  central del borde, considera “dentro” el rectángulo real de la burbuja (para que no quede
-  pegada al bajar el cursor) y enruta hover, clics y rueda a la burbuja y al panel: las
-  ventanas layered no reciben mensajes de ratón de forma fiable en todas las sesiones de
-  Windows. Cada monitor tiene su propia zona central (cacheada y recalculada solo ante
-  cambios de pantalla o configuración). Se desinstala por completo en pantalla completa.
-- `SetWinEventHook(EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT | SKIPOWNPROCESS)` para
-  reaccionar a cambios de foco sin inyectar DLL.
-- `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` frente a `GetMonitorInfo` para
-  evitar falsos positivos con ventanas maximizadas.
-- `SHELLDLL_DefView` + `SysListView32` + `WM_COMMAND 0x7402` para iconos del escritorio.
-- `SHGetFileInfo` + caché de bitmaps para la cuadrícula: solo se extraen iconos de celdas
-  visibles y se liberan al suspender, recargar o cambiar DPI.
-- DPI `PerMonitorV2`; posición y tamaño escalados por monitor.
-- Instancia única por sesión mediante mutex `Local\XhanniHaze_SingleInstance`.
-
-## Solución de problemas
-
-- **El atajo no responde:** otro programa usa `Ctrl+Shift+Space`. Cambia `hotkey` en el JSON
-  o usa la pestaña / bandeja.
-- **Los iconos del escritorio no se ocultan:** en escritorios remotos o shells modificados,
-  `SHELLDLL_DefView` puede no existir; se muestra el aviso en la bandeja y el menú sigue funcionando.
-- **Diagnóstico:** define `XHANNIHAZE_DEBUG=1` antes de iniciar para registrar los cambios de
-  estado en `%LOCALAPPDATA%\XhanniHaze\debug.log`. Por defecto no se escribe ningún archivo.
-
-## Contribuir
-
-Los reportes de errores y las mejoras son bienvenidos en los issues y pull requests de GitHub. Antes de abrir un pull request, compila con 0 advertencias y corre `dotnet test XhanniHaze.sln`. Lee el [Código de Conducta](CODE_OF_CONDUCT.md); para fallos de seguridad, sigue [SECURITY.md](SECURITY.md).
+- ¿Encontraste un fallo o tienes una idea? Abre un issue usando las plantillas del repositorio.
+- ¿Tienes una duda rápida? Pásate por el [Discord oficial de Xhanni Studios](https://discord.gg/QKmUekvX2X).
+- Antes de enviar un pull request, verifica `dotnet build -c Release -warnaserror` (0 advertencias) y `dotnet test`. Lee el [Código de Conducta](CODE_OF_CONDUCT.md) y, para reportes de seguridad, sigue [SECURITY.md](SECURITY.md).
 
 ## Licencia
 
-Xhanni Haze es software libre publicado bajo la licencia **GNU General Public License v3.0 (GPLv3)**.
-Consulta el archivo [LICENSE](LICENSE) para ver el texto completo.
+Xhanni Haze es software libre publicado bajo la licencia **GNU General Public License v3.0 (GPLv3)**. Consulta [LICENSE](LICENSE) para el texto completo.

@@ -31,12 +31,14 @@ internal sealed class SettingsWindow : Form
     private ThemePalette _theme;
     private float _scale = 1f;
     private StartupMode _preferredStartupMethod;
+    private readonly Icon _windowIcon;
 
     // Controles interactivos
     private readonly AppleSwitch _startupSwitch;
     private readonly SegmentedControl _startupMethodSeg;
     private readonly HotkeyRecorderBox _hotkeyBox;
     private readonly Label _hotkeyErrorLabel;
+    private readonly AppleSwitch _checkUpdatesSwitch;
     private readonly SegmentedControl _panelSizeSeg;
     private readonly SegmentedControl _bubbleDelaySeg;
     private readonly AppleSwitch _hideDesktopSwitch;
@@ -50,6 +52,7 @@ internal sealed class SettingsWindow : Form
     private readonly Panel _rowStartup;
     private readonly Panel _rowStartupMethod;
     private readonly Panel _rowHotkey;
+    private readonly Panel _rowCheckUpdates;
 
     private readonly Label _lblPanelTitle;
     private readonly SettingsCard _cardPanel;
@@ -94,6 +97,8 @@ internal sealed class SettingsWindow : Form
 
         Text = "Ajustes de Xhanni Haze";
         AccessibleName = "Ajustes de Xhanni Haze";
+        _windowIcon = AppIconLoader.LoadWindowIcon();
+        Icon = _windowIcon;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -125,6 +130,9 @@ internal sealed class SettingsWindow : Form
             AccessibleName = "Estado del atajo"
         };
 
+        _checkUpdatesSwitch = new AppleSwitch("Avisarme de versiones nuevas");
+        _checkUpdatesSwitch.CheckedChanged += OnCheckUpdatesChanged;
+
         _panelSizeSeg = new SegmentedControl(
             "Tamaño del panel",
             new[] { "Pequeño", "Mediano", "Grande" });
@@ -148,9 +156,11 @@ internal sealed class SettingsWindow : Form
         _rowStartupMethod = CreateRow("Método", _startupMethodSeg);
         _rowHotkey = CreateRow("Atajo para abrir el panel", _hotkeyBox);
         _rowHotkey.Controls.Add(_hotkeyErrorLabel);
+        _rowCheckUpdates = CreateRow("Avisarme de versiones nuevas", _checkUpdatesSwitch);
         _cardGeneral.Controls.Add(_rowStartup);
         _cardGeneral.Controls.Add(_rowStartupMethod);
         _cardGeneral.Controls.Add(_rowHotkey);
+        _cardGeneral.Controls.Add(_rowCheckUpdates);
 
         // Sección: Panel
         _lblPanelTitle = CreateSectionTitle("PANEL");
@@ -259,6 +269,7 @@ internal sealed class SettingsWindow : Form
         }
 
         _startupSwitch.ApplyTheme(theme, cardBack);
+        _checkUpdatesSwitch.ApplyTheme(theme, cardBack);
         _hideDesktopSwitch.ApplyTheme(theme, cardBack);
         _hideTraySwitch.ApplyTheme(theme, cardBack);
 
@@ -300,6 +311,7 @@ internal sealed class SettingsWindow : Form
 
             _hotkeyBox.SetHotkeyText(SettingsMapper.FormatHotkey(s.Hotkey));
             ClearHotkeyError();
+            _checkUpdatesSwitch.Checked = SettingsMapper.GetCheckUpdates(s);
 
             _panelSizeSeg.SelectedIndex = (int)SettingsMapper.GetPanelSize(s);
             _bubbleDelaySeg.SelectedIndex = SettingsMapper.GetBubbleHideDelayIndex(s);
@@ -443,6 +455,23 @@ internal sealed class SettingsWindow : Form
         _onConfigMutated();
     }
 
+    private void OnCheckUpdatesChanged(object? sender, EventArgs e)
+    {
+        if (_syncing) return;
+        SettingsMapper.ApplyCheckUpdates(_config.Current.Settings, _checkUpdatesSwitch.Checked);
+        _config.Save();
+        _onConfigMutated();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _windowIcon.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+
     private Label CreateSectionTitle(string text)
     {
         var label = new Label
@@ -505,7 +534,7 @@ internal sealed class SettingsWindow : Form
             // General
             _lblGeneralTitle.SetBounds(pad + S(8), y, cardW - S(16), titleH);
             y += titleH + S(4);
-            y = LayoutCard(_cardGeneral, pad, y, cardW, rowH, new[] { _rowStartup, _rowStartupMethod, _rowHotkey });
+            y = LayoutCard(_cardGeneral, pad, y, cardW, rowH, new[] { _rowStartup, _rowStartupMethod, _rowHotkey, _rowCheckUpdates });
             y += gap;
 
             // Panel
