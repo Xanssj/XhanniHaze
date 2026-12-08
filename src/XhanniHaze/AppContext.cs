@@ -1,3 +1,4 @@
+﻿using System.Diagnostics;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using XhanniHaze.Input;
@@ -34,6 +35,7 @@ internal sealed class AppContext : ApplicationContext
     private bool _suspended;
     private bool _panelDragging;
     private bool _checkingUpdates;
+    private bool _updating;
     private bool _disposed;
     private float _scale = 1f;
     private string _hotkeySignature = string.Empty;
@@ -82,6 +84,7 @@ internal sealed class AppContext : ApplicationContext
         SystemEvents.DisplaySettingsChanged += OnSystemChange;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerMode;
+        SystemEvents.SessionEnding += OnSessionEnding;
 
         ApplyTheme(_theme.Current);
         ApplyConfig();
@@ -93,6 +96,9 @@ internal sealed class AppContext : ApplicationContext
         EvaluateFullscreen();
         ShowFirstRunCalloutIfNeeded();
         StartAutoUpdateCheckIfDue();
+        StartupMode startup = _config.Current.Settings.Startup;
+        string exePath = Application.ExecutablePath;
+        _ = Task.Run(() => StartupService.EnsureInstalled(startup, exePath)); // schtasks puede tardar: fuera del hilo de UI
         Services.DebugLog.Write("AppContext listo");
     }
 
@@ -480,12 +486,16 @@ internal sealed class AppContext : ApplicationContext
                     DateTimeOffset.UtcNow);
             }
 
-            if (outcome.IsUpdateAvailable)
+            if (outcome.IsUpdateAvailable && manual)
+            {
+                PromptUpdate(outcome);
+            }
+            else if (outcome.IsUpdateAvailable)
             {
                 _tray.Balloon(
                     "Xhanni Haze",
-                    $"Hay una versión nueva de Xhanni Haze ({outcome.DisplayTag})",
-                    clickUrl: outcome.ReleaseUrl);
+                    $"Hay una versión nueva de Xhanni Haze ({outcome.DisplayTag}). Haz clic para actualizar.",
+                    onClick: () => PromptUpdate(outcome));
             }
             else if (manual)
             {
@@ -501,6 +511,50 @@ internal sealed class AppContext : ApplicationContext
         }
     }
 
+    private void PromptUpdate(UpdateCheckOutcome outcome)
+    {
+        if (_disposed || _updating) return;
+        DialogResult answer = MessageBox.Show(
+            $"Hay una versión nueva de Xhanni Haze ({outcome.DisplayTag}).\n\n" +
+            "¿Actualizar ahora?\n\n" +
+            "Sí: se descarga, se comprueba que sea la oficial y la app se reinicia sola.\n" +
+            "No: ver las novedades en el navegador.",
+            "Xhanni Haze", MessageBoxButtons.YesNoCancel, MessageBoxIcon.None);
+        if (answer == DialogResult.Yes) _ = RunUpdateAsync(outcome);
+        else if (answer == DialogResult.No) OpenReleasePage(outcome.ReleaseUrl);
+    }
+
+    private async Task RunUpdateAsync(UpdateCheckOutcome outcome)
+    {
+        if (_disposed || _updating) return;
+        _updating = true;
+        try
+        {
+            _tray.Balloon("Xhanni Haze", "Descargando la actualización…");
+            (string? file, string? error) = await SelfUpdater.DownloadAsync(
+                outcome, SelfUpdater.IsSelfContained(), _shutdownCts.Token);
+            if (_disposed) return;
+
+            error ??= SelfUpdater.InstallAndLaunch(file!, Application.ExecutablePath);
+            if (error != null)
+            {
+                _tray.Balloon("Xhanni Haze", error, onClick: () => OpenReleasePage(outcome.ReleaseUrl));
+                return;
+            }
+            ExitApp(); // la versión nueva ya arrancó y espera a que esta suelte el mutex
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+
+    private static void OpenReleasePage(string url)
+    {
+        if (!UpdateChecker.IsSafeReleaseUrl(url)) url = UpdateChecker.FallbackReleasePageUrl;
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+    }
+
     private int S(int dip) => (int)Math.Round(dip * _scale);
 
     /// <summary>Objetos visuales que el hook debe considerar para hover y clics.</summary>
@@ -512,8 +566,18 @@ internal sealed class AppContext : ApplicationContext
         return targets.ToArray();
     }
 
+    private void OnSessionEnding(object? sender, SessionEndingEventArgs e) => RestoreIconsIfNoAutostart();
+
+    /// <summary>Sin arranque automático nadie volvería a mostrar los iconos: no dejar el escritorio escondido.</summary>
+    private void RestoreIconsIfNoAutostart()
+    {
+        if (_config.Current.Settings.Startup != StartupMode.None || _config.Current.Settings.DesktopIconsVisible) return;
+        try { DesktopIcons.Set(true); } catch { }
+    }
+
     private void ExitApp()
     {
+        RestoreIconsIfNoAutostart();
         Cleanup();
         ExitThread();
     }
@@ -537,6 +601,7 @@ internal sealed class AppContext : ApplicationContext
         SystemEvents.DisplaySettingsChanged -= OnSystemChange;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.PowerModeChanged -= OnPowerMode;
+        SystemEvents.SessionEnding -= OnSessionEnding;
 
         _tab.VisibleChanged -= OnWindowGeometryChanged;
         _tab.LocationChanged -= OnWindowGeometryChanged;

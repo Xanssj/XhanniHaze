@@ -70,7 +70,7 @@ public sealed class SeasonalDecorAndVersionSyncTests
             .Trim();
 
         Assert.False(string.IsNullOrWhiteSpace(csprojVersion));
-        Assert.Equal("1.1.0", csprojVersion);
+        Assert.Equal("1.2.0", csprojVersion);
 
         // Si alguna vez se sube <Version> en el .csproj sin actualizar UpdateChecker, esta prueba falla
         Assert.Equal(UpdateChecker.CurrentAppVersion, csprojVersion);

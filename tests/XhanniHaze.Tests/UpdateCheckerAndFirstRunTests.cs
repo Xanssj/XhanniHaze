@@ -126,10 +126,10 @@ public sealed class UpdateCheckerAndFirstRunTests
         HttpRequestMessage? capturedRequest = null;
         const string json = """
         {
-          "tag_name": "v1.2.0",
+          "tag_name": "v9.9.0",
           "draft": false,
           "prerelease": false,
-          "html_url": "https://github.com/Xanssj/XhanniHaze/releases/tag/v1.2.0"
+          "html_url": "https://github.com/Xanssj/XhanniHaze/releases/tag/v9.9.0"
         }
         """;
 
@@ -147,16 +147,16 @@ public sealed class UpdateCheckerAndFirstRunTests
 
         Assert.True(outcome.IsUpdateAvailable);
         Assert.Equal(UpdateCheckStatus.UpdateAvailable, outcome.Status);
-        Assert.Equal("v1.2.0", outcome.DisplayTag);
-        Assert.Equal("https://github.com/Xanssj/XhanniHaze/releases/tag/v1.2.0", outcome.ReleaseUrl);
+        Assert.Equal("v9.9.0", outcome.DisplayTag);
+        Assert.Equal("https://github.com/Xanssj/XhanniHaze/releases/tag/v9.9.0", outcome.ReleaseUrl);
 
         // Auditoría de petición HTTP: solo GET al endpoint oficial, sin body ni cabeceras con datos privados
         Assert.NotNull(capturedRequest);
         Assert.Equal(HttpMethod.Get, capturedRequest!.Method);
         Assert.Equal(UpdateChecker.LatestReleaseApiUrl, capturedRequest.RequestUri?.ToString());
         Assert.Null(capturedRequest.Content);
-        Assert.Equal("1.1.0", UpdateChecker.CurrentAppVersion);
-        Assert.Equal("XhanniHaze/1.1.0", UpdateChecker.UserAgentValue);
+        Assert.Equal("1.2.0", UpdateChecker.CurrentAppVersion);
+        Assert.Equal("XhanniHaze/1.2.0", UpdateChecker.UserAgentValue);
         Assert.Contains(UpdateChecker.UserAgentValue, client.DefaultRequestHeaders.UserAgent.ToString());
         Assert.Contains(UpdateChecker.AcceptHeaderValue, client.DefaultRequestHeaders.Accept.ToString());
     }
@@ -216,14 +216,14 @@ public sealed class UpdateCheckerAndFirstRunTests
 
     [Theory]
     [InlineData("https://evil.example/download.exe")]
-    [InlineData("http://github.com/Xanssj/XhanniHaze/releases/tag/v1.2.0")]
+    [InlineData("http://github.com/Xanssj/XhanniHaze/releases/tag/v9.9.0")]
     [InlineData("javascript:alert(1)")]
     [InlineData("cmd.exe")]
     public void EvaluateReleaseJson_WithMaliciousHtmlUrl_FallsBackToSafeReleasePage(string maliciousUrl)
     {
         string json = $$"""
         {
-          "tag_name": "v1.2.0",
+          "tag_name": "v9.9.0",
           "draft": false,
           "prerelease": false,
           "html_url": "{{maliciousUrl}}"
@@ -233,7 +233,7 @@ public sealed class UpdateCheckerAndFirstRunTests
         UpdateCheckOutcome outcome = UpdateChecker.EvaluateReleaseJson(UpdateChecker.CurrentAppVersion, json);
 
         Assert.True(outcome.IsUpdateAvailable);
-        Assert.Equal("v1.2.0", outcome.DisplayTag);
+        Assert.Equal("v9.9.0", outcome.DisplayTag);
         Assert.Equal(UpdateChecker.FallbackReleasePageUrl, outcome.ReleaseUrl);
         Assert.True(UpdateChecker.IsSafeReleaseUrl(outcome.ReleaseUrl));
     }

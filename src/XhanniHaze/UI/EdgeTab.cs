@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
@@ -834,6 +834,8 @@ internal sealed class EdgeTab : LayeredForm
             {
                 int x = m.WParam.ToInt32();
                 int y = m.LParam.ToInt32();
+                // Ya visible: seguir. Oculta: solo asomarse sobre el escritorio.
+                if (!Visible && !Input.MouseEdgeHook.IsDesktopUnder(new Point(x, y))) return;
                 ShowAt(MonitorHelper.ForPoint(new Point(x, y)));
             }
             catch (Exception ex)

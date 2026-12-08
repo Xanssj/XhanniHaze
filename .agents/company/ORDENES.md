@@ -26,6 +26,8 @@ El `ceo` de Antigravity las ejecuta con las reglas de [AGENTS.md](../../AGENTS.m
 | ORD-009 | hecha | **Revertir la mascota en `EdgeTab` y volver a la barra Liquid Glass + pulso Siri de `62b7682`.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-009.md` |
 | ORD-010 | hecha | **Arrastrar el panel hacia la barra Liquid Glass superior para achicarlo y cerrarlo al soltarlo.** Detalle abajo. Va **antes** de ORD-004 (entra en la 1.0.0). | `docs/reportes/ORD-010.md` |
 | ORD-011 | hecha | **Dejar la 1.0.0 lista para quien la descubre en GitHub: capturas, versión autocontenida, aviso de primera vez, aviso de versión nueva, ícono y plantillas.** Detalle abajo. Va **antes** de terminar ORD-004: el borrador `v1.0.0` actual se rehace con esto incluido. | `docs/reportes/ORD-011.md` |
+| ORD-012 | hecha por Claude (2026-12-08; Antigravity sin cupo). Sale junto con ORD-013 en la **1.2.0**. Falta la prueba manual del dueño, el commit y publicar | **Arreglos 1.1.1: la barra no se mete en otras apps, y el inicio con Windows funciona de verdad.** Detalle abajo. Sale como **1.1.1** (commit, push, tag y publicar con APR y OK del dueño, como ORD-003). | `docs/reportes/ORD-012.md` |
+| ORD-013 | hecha por Claude (2026-12-08). Falta la prueba de punta a punta con un borrador de prueba, el commit y publicar | **Actualizar desde la app (con clic del usuario).** Detalle abajo. Va **después** de ORD-012 y sale como **1.2.0**. Reemplaza la regla de ORD-011 «solo avisa». | `docs/reportes/ORD-012.md` (informe conjunto) |
 
 ### ORD-001 — detalle
 
@@ -342,3 +344,56 @@ Pedido del dueño (2026-11-30): que la 1.0.0 quede "perfecta para subir a GitHub
    - Prueba manual en este PC: ícono en el explorador y en la bandeja; el aviso de primera vez sale una vez y no vuelve; "Buscar actualizaciones" responde "Tienes la última versión"; los dos `.exe` abren.
    - Invariante 6: `0` timers y `0 %` CPU con panel y barra ocultos. La revisión de versiones no deja timers corriendo.
    - Informe `docs/reportes/ORD-011.md` con el GIF y las capturas enlazadas. **`APR-011`** pide el OK para el commit **y el push** a `main` (el repo ya es público), y el paso 7 va en su propio APR.
+
+### ORD-012 — detalle
+
+Reporte del dueño (2026-12-08), con captura: en el navegador, al llevar el cursor arriba para elegir una pestaña, sale la barra Liquid Glass encima de las pestañas y estorba. Y al reiniciar o apagar el PC, la app no vuelve a abrirse sola.
+
+1. **La barra del borde superior solo reacciona en el escritorio.**
+   - Hoy `MouseEdgeHook` muestra la barra con el cursor en el borde superior sin importar qué ventana hay debajo. Por eso tapa las pestañas del navegador, la barra de título de las apps, etc.
+   - Regla nueva: el cursor en el borde **solo** asoma la barra si debajo del cursor está el escritorio. Se mira la ventana raíz bajo el cursor (`WindowFromPoint` + `GetAncestor(GA_ROOT)`): la clase es `Progman` o `WorkerW`, o la ventana es de la propia app (barra o panel abiertos).
+   - En cualquier otra app la barra no aparece con el cursor. Solo se abre con el **atajo** (`Settings.Hotkey`) o desde la bandeja.
+   - En **pantalla completa** no hace nada: ni el cursor ni el atajo. Esto ya lo hace la suspensión (`ShouldSuspend`), así que solo hay que comprobar que siga igual.
+   - La comprobación va en el momento en que el cursor toca el borde, no en cada movimiento. Nada de timers ni polling nuevos (invariante 6).
+   - Poner la decisión en una función pura (por ejemplo `EdgeTargetFilter.ShouldReact(rootClassName, isOwnProcess)`) con pruebas: escritorio sí, navegador no, ventana propia sí.
+   - El arrastre del panel hacia la barra (ORD-010) tiene que seguir funcionando aunque el panel esté sobre otra app.
+2. **El inicio con Windows funciona.**
+   - Causa (revisada por Claude en el PC del dueño): `config.json` dice `"Startup": "registry"`, que es el valor por defecto, pero **no hay** valor `XhanniHaze` en `HKCU\...\Run` ni tarea `XhanniHaze`. `StartupService.Apply` solo se llama al cambiar el modo en Ajustes o con `--install-autostart`. Nadie lo instala la primera vez, y si el `.exe` se mueve o se actualiza, la entrada queda apuntando a otra ruta.
+   - Arreglo: al arrancar la app, comprobar que el arranque real coincide con `Settings.Startup` y con la ruta actual del `.exe`. Si falta o apunta a otra ruta, aplicarlo en silencio con `StartupService.Apply`. Si falla, dejarlo en `DebugLog` y no mostrar errores en cada arranque.
+   - Probar los dos modos, `registry` y `task`. Con `"off"` no se instala nada.
+   - Si el arranque está en `"off"`, al salir de la app o al cerrar la sesión de Windows (`SystemEvents.SessionEnding`), volver a mostrar los iconos del escritorio. Así nadie queda con el escritorio escondido y sin la app para recuperarlo. Con arranque activado, se mantiene como está.
+3. **Compuerta de calidad:**
+   - `dotnet build XhanniHaze.sln -c Release -warnaserror` con 0 errores y 0 advertencias, y `dotnet test XhanniHaze.sln -c Release` en verde.
+   - Prueba manual en este PC:
+     - En Chrome o Edge, con el cursor arriba sobre las pestañas, la barra **no** sale. El atajo sí abre el panel.
+     - En el escritorio vacío, la barra sale con el cursor como antes.
+     - En un video en pantalla completa, nada responde.
+     - Reiniciar el PC: Xhanni Haze arranca solo y el escritorio queda como estaba.
+   - Subir `<Version>` a 1.1.1 y sincronizar `CurrentAppVersion` y `UserAgentValue`. Agregar la entrada en `CHANGELOG.md`.
+   - Informe `docs/reportes/ORD-012.md` y **`APR-013`** para el commit y el push. El tag `v1.1.1` y la publicación van en su propio APR, con el OK del dueño.
+
+### ORD-013 — detalle
+
+Pedido del dueño (2026-12-08): que las actualizaciones se hagan desde el programa. Cambia la regla de ORD-011 «nunca descargar ni ejecutar nada»: ahora la app **puede** descargar e instalar una versión nueva, pero **solo cuando el usuario lo pide con un clic**.
+
+1. **Aviso con botón.** Cuando hay versión nueva, el globo o aviso dice: *"Hay una versión nueva de Xhanni Haze (vX.Y.Z). ¿Actualizar ahora?"*, con las opciones **Actualizar** y **Ver novedades**. Ver novedades abre la página de la versión, como hoy. "Buscar actualizaciones" de la bandeja y de Ajustes ofrece lo mismo.
+2. **Descarga segura.**
+   - Del JSON de `releases/latest` tomar el asset de la **misma variante** que se está usando: autocontenido o `-ligero`, según el nombre del `.exe` o según `RuntimeInformation`. Tomar también `SHA256SUMS.txt`.
+   - Solo URLs `https://github.com/Xanssj/XhanniHaze/releases/download/...` o del dominio de descarga de GitHub al que redirige. Si no, no descargar. Ampliar `IsSafeReleaseUrl` con pruebas.
+   - Descargar en `%LOCALAPPDATA%\XhanniHaze\update\`, mostrar el progreso en la bandeja o en Ajustes, y dejar cancelar.
+   - **Comprobar el SHA-256** contra `SHA256SUMS.txt`. Si no coincide, borrar la descarga, avisar *"La descarga no es válida, no se instaló nada"* y no seguir.
+3. **Reemplazo y reinicio.**
+   - Un `.exe` que está corriendo no se puede sobrescribir, pero sí renombrar. Renombrar el actual a `XhanniHaze.exe.old`, mover el nuevo a la misma ruta y lanzarlo con `--updated`. La app vieja se cierra (soltar el mutex antes) y la nueva borra el `.old` al arrancar.
+   - Si algo falla a mitad de camino, dejar el `.exe` original en su lugar. La app nunca puede quedar rota.
+   - Si la carpeta no se puede escribir (por ejemplo, en `Program Files`), avisar y ofrecer abrir la página de descarga. No pedir permisos de administrador.
+   - Después de actualizar, rehacer el arranque con Windows con la ruta nueva (reusar el arreglo de ORD-012).
+4. **Lo que no cambia:**
+   - Nada se descarga ni se instala sin el clic del usuario. El interruptor "Avisarme de versiones nuevas" sigue apagando todo.
+   - No se envía ningún dato del usuario.
+   - Sin timers nuevos con la app en reposo (invariante 6).
+5. **Compuerta de calidad:**
+   - Pruebas unitarias de la elección del asset, la validación de URL y la comprobación del SHA-256 (que coincide, que no coincide, que falta en la lista).
+   - Build `-warnaserror` y `dotnet test` en verde.
+   - Prueba manual de punta a punta: con un `.exe` 1.1.1 local, actualizar a 1.2.0 desde un **borrador o pre-release de prueba**, nunca una versión publicada sin OK. Probar las dos variantes. Probar también un hash roto, que no debe instalar nada.
+   - `<Version>` 1.2.0, `CHANGELOG.md`, informe `docs/reportes/ORD-013.md` y **APR** para el commit y el push. Tag y publicación con el OK del dueño.
+

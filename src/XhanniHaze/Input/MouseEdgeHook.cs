@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using XhanniHaze.Native;
@@ -289,6 +289,29 @@ internal sealed class MouseEdgeHook : IDisposable
         }
 
         return Win32.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+    }
+
+    /// <summary>
+    /// El borde superior solo asoma la barra sobre el escritorio (o sobre la propia app):
+    /// en otras apps tapaba pestañas y barras de título. Ahí se usa el atajo.
+    /// </summary>
+    internal static bool ShouldReactOver(string rootClassName, bool isOwnProcess)
+        => isOwnProcess
+           || string.Equals(rootClassName, "Progman", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(rootClassName, "WorkerW", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Consulta la ventana raíz bajo el punto. Solo desde el hilo de UI, nunca en el callback del hook.</summary>
+    internal static bool IsDesktopUnder(Point point)
+    {
+        IntPtr hwnd = Win32.WindowFromPoint(new POINT(point.X, point.Y));
+        if (hwnd == IntPtr.Zero) return false;
+        IntPtr root = Win32.GetAncestor(hwnd, Win32.GA_ROOT);
+        if (root != IntPtr.Zero) hwnd = root;
+
+        Win32.GetWindowThreadProcessId(hwnd, out uint pid);
+        var className = new System.Text.StringBuilder(64);
+        Win32.GetClassName(hwnd, className, className.Capacity);
+        return ShouldReactOver(className.ToString(), pid == (uint)Environment.ProcessId);
     }
 
     public void Dispose()

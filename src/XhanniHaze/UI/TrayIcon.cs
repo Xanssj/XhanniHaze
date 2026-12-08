@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -20,6 +20,7 @@ internal sealed class TrayIcon : IDisposable
 
     private ThemePalette _theme = ThemeService.ReadFromSystem();
     private bool _hideOnFullscreen = true;
+    private Action? _pendingClick;
     private string? _pendingReleaseUrl;
 
     public event Action? OpenMenu;
@@ -96,16 +97,19 @@ internal sealed class TrayIcon : IDisposable
         _notify.Visible = !suspended || !_hideOnFullscreen;
     }
 
-    public void Balloon(string title, string text, bool silent = false, string? clickUrl = null)
+    public void Balloon(string title, string text, bool silent = false, string? clickUrl = null,
+        Action? onClick = null)
     {
+        _pendingClick = onClick;
         if (!_notify.Visible)
         {
             _pendingReleaseUrl = null;
+            _pendingClick = null;
             return;
         }
 
         _pendingReleaseUrl = UpdateChecker.IsSafeReleaseUrl(clickUrl) ? clickUrl!.Trim() : null;
-        int timeoutMs = _pendingReleaseUrl != null ? 4000 : 2500;
+        int timeoutMs = _pendingReleaseUrl != null || onClick != null ? 4000 : 2500;
         _notify.ShowBalloonTip(timeoutMs, title, text, ToolTipIcon.None);
         if (silent) _notify.Text = "Xhanni Haze";
     }
@@ -145,7 +149,12 @@ internal sealed class TrayIcon : IDisposable
         => OpenMenu?.Invoke();
 
     private void OnBalloonTipClicked(object? sender, EventArgs e)
-        => OpenPendingReleaseUrl();
+    {
+        Action? click = _pendingClick;
+        _pendingClick = null;
+        if (click != null) click();
+        else OpenPendingReleaseUrl();
+    }
 
     private static ToolStripMenuItem CreateItem(string text, EventHandler onClick)
         => new(text, null, onClick) { AccessibleName = text };

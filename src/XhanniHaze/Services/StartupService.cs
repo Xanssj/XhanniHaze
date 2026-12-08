@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using Microsoft.Win32;
 using XhanniHaze.Model;
 
@@ -30,13 +30,46 @@ internal static class StartupService
         };
     }
 
+    /// <summary>
+    /// La config trae "registry" por defecto pero nadie lo instalaba la primera vez, y al mover o
+    /// actualizar el .exe la entrada apuntaba a otra ruta. Se comprueba en cada arranque.
+    /// </summary>
+    public static void EnsureInstalled(StartupMode mode, string exePath)
+    {
+        if (mode == StartupMode.None || IsInstalled(mode, exePath)) return;
+        (bool ok, string message) = Apply(mode, exePath);
+        DebugLog.Write($"Autostart reparado ({mode}): {ok} {message}");
+    }
+
+    internal static string CommandFor(string exePath) => $"\"{exePath}\" --minimized";
+
+    private static bool IsInstalled(StartupMode mode, string exePath)
+    {
+        if (mode == StartupMode.Registry)
+        {
+            try
+            {
+                using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey, false);
+                return string.Equals(key?.GetValue(ValueName) as string, CommandFor(exePath),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        (int code, string output) = RunSchTasks("/Query", "/TN", TaskName, "/XML");
+        return code == 0 && output.Contains(exePath, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static (bool Ok, string Message) InstallRegistry(string exePath)
     {
         try
         {
             using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey, true);
             if (key == null) return (false, "No se pudo abrir HKCU\\Run");
-            key.SetValue(ValueName, $"\"{exePath}\" --minimized", RegistryValueKind.String);
+            key.SetValue(ValueName, CommandFor(exePath), RegistryValueKind.String);
             return (true, "Inicio con Windows activado (registro de usuario)");
         }
         catch (Exception ex)
@@ -64,7 +97,7 @@ internal static class StartupService
         (int code, string output) = RunSchTasks(
             "/Create",
             "/TN", TaskName,
-            "/TR", $"\"{exePath}\" --minimized",
+            "/TR", CommandFor(exePath),
             "/SC", "ONLOGON",
             "/RL", "LIMITED",
             "/F");

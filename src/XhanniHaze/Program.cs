@@ -1,4 +1,4 @@
-using XhanniHaze.Services;
+﻿using XhanniHaze.Services;
 
 namespace XhanniHaze;
 
@@ -19,10 +19,27 @@ internal static class Program
         }
 
         using var mutex = new Mutex(true, @"Local\XhanniHaze_SingleInstance", out bool createdNew);
-        if (!createdNew) return; // ya hay una instancia en esta sesión
+        bool updated = args.Any(a => string.Equals(a, SelfUpdater.UpdatedArg, StringComparison.OrdinalIgnoreCase));
+        if (!createdNew && !(updated && WaitForPreviousInstance(mutex)))
+            return; // ya hay una instancia en esta sesión
+        if (updated)
+            _ = Task.Run(() => SelfUpdater.CleanupOldAsync(Application.ExecutablePath));
 
         using var config = new ConfigService();
         Application.Run(new AppContext(config));
+    }
+
+    /// <summary>Tras actualizar, la versión anterior tarda un momento en cerrarse y soltar el mutex.</summary>
+    private static bool WaitForPreviousInstance(Mutex mutex)
+    {
+        try
+        {
+            return mutex.WaitOne(TimeSpan.FromSeconds(15));
+        }
+        catch (AbandonedMutexException)
+        {
+            return true; // la anterior salió sin soltarlo: el mutex ya es nuestro
+        }
     }
 
     private static void WriteSetupLog(string line)

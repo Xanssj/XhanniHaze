@@ -1,4 +1,11 @@
-# Cambios
+﻿# Cambios
+
+## 1.2.0 — actualizar desde la app
+
+- **Actualizar desde la app:** cuando hay una versión nueva, un clic la descarga, comprueba su SHA-256 contra `SHA256SUMS.txt` y reinicia Xhanni Haze ya actualizado. Usa la misma variante que tienes (autocontenida o «ligero»). Nada se descarga sin tu clic, y si algo falla sigues con la versión actual.
+- **La barra del borde superior ya no estorba:** con el cursor solo aparece sobre el escritorio. En el navegador y en otras apps no tapa las pestañas ni la barra de título; ahí se abre con el atajo (`Ctrl+Shift+Espacio` por defecto) o desde la bandeja. En pantalla completa sigue sin responder.
+- **Inicio con Windows arreglado:** el inicio automático venía activado en la configuración pero nunca se registraba en Windows, así que tras reiniciar la app no abría y el escritorio quedaba escondido. Ahora se registra al abrir la app y se corrige solo si el `.exe` cambia de lugar.
+- Si desactivas el inicio con Windows, los iconos del escritorio vuelven a mostrarse al salir o al cerrar la sesión.
 
 ## 1.1.0 — temporada navideña
 

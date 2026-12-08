@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -21,6 +21,9 @@ public readonly record struct UpdateCheckOutcome(
     public bool IsUpdateAvailable => Status == UpdateCheckStatus.UpdateAvailable;
     public bool IsUnavailable => Status == UpdateCheckStatus.Unavailable;
 
+    /// <summary>Assets de la versión: nombre → browser_download_url (solo con UpdateAvailable).</summary>
+    public IReadOnlyDictionary<string, string>? Assets { get; init; }
+
     public static UpdateCheckOutcome UpToDate()
         => new(UpdateCheckStatus.UpToDate, string.Empty, string.Empty);
 
@@ -33,11 +36,11 @@ public readonly record struct UpdateCheckOutcome(
 
 /// <summary>
 /// Comprobación puntual de versiones públicas en GitHub Releases (solo lectura HTTPS,
-/// sin telemetría, sin descarga de binarios y sin temporizadores en segundo plano).
+/// sin telemetría y sin temporizadores en segundo plano; la descarga la hace SelfUpdater solo con clic del usuario).
 /// </summary>
 public static class UpdateChecker
 {
-    public const string CurrentAppVersion = "1.1.0";
+    public const string CurrentAppVersion = "1.2.0";
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/Xanssj/XhanniHaze/releases/latest";
     public const string FallbackReleasePageUrl = "https://github.com/Xanssj/XhanniHaze/releases/latest";
     public const string AllowedReleasePathPrefix = "/Xanssj/XhanniHaze/releases";
@@ -172,7 +175,24 @@ public static class UpdateChecker
             }
 
             string safeUrl = IsSafeReleaseUrl(htmlUrl) ? htmlUrl!.Trim() : FallbackReleasePageUrl;
-            return UpdateCheckOutcome.UpdateAvailable(displayTag, safeUrl);
+            var assets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (root.TryGetProperty("assets", out JsonElement assetsProp) &&
+                assetsProp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (JsonElement asset in assetsProp.EnumerateArray())
+                {
+                    if (asset.ValueKind == JsonValueKind.Object &&
+                        asset.TryGetProperty("name", out JsonElement nameProp) &&
+                        nameProp.ValueKind == JsonValueKind.String &&
+                        asset.TryGetProperty("browser_download_url", out JsonElement dlProp) &&
+                        dlProp.ValueKind == JsonValueKind.String &&
+                        IsSafeReleaseUrl(dlProp.GetString()))
+                    {
+                        assets[nameProp.GetString()!] = dlProp.GetString()!.Trim();
+                    }
+                }
+            }
+            return UpdateCheckOutcome.UpdateAvailable(displayTag, safeUrl) with { Assets = assets };
         }
         catch (JsonException)
         {
